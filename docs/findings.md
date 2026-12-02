@@ -41,7 +41,10 @@ must see that report to switch the default input.
 ## What was wrong on Linux
 
 - The kernel's MacBookAir6,x fixup marks pin 0x18 as not connected, so
-  only the internal mic (pin 0x1c) is exposed.
+  only the internal mic (pin 0x1c) is exposed. That fixup (commit
+  b5bf0a929d7c, kernel Bugzilla #60811, 2013) took its pin configuration
+  from the Windows driver INF, which already marks pin 0x18 as not
+  connected: the headset mic was disabled on Windows as well.
 - Even with pin 0x18 enabled by hand, it only recorded the ADC noise
   floor (RMS about 11 on 16-bit samples, flat with any bias voltage):
   the mic contact was not connected to the codec.
@@ -170,6 +173,12 @@ audio controller. The repository ships it as the optional
 `modprobe.d/macbookair-audio.conf` (see the README). A kernel-side fix
 (not losing plug events while the controller is suspended) is tracked as
 an issue.
+
+The same parameter was suggested by the ALSA maintainer during the
+original MacBookAir6,2 bring-up (kernel Bugzilla #60811, comments
+40–44), as a workaround for a different, since fixed runtime-PM bug,
+with the remark that the cost "won't be that much ... since the codec is
+already powered off", consistent with the measurement above.
 
 ### Note: power_save=10
 
