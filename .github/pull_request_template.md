@@ -8,6 +8,9 @@
 
 <!-- Machine, kernel, what you did and what you saw. Attach evidence-*.txt. -->
 
+<!-- Others can test this pull request with `scripts/install-dev.sh pr <N>`
+     (a development build, not a release, installed at their own risk). -->
+
 ## Checklist
 
 - [ ] Commit message in kernel style (`ALSA: hda/cirrus: cs420x: ...`), wrapped at 72 columns

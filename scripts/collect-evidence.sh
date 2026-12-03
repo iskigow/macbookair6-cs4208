@@ -108,6 +108,13 @@ report() {
 		local d
 		d=$(dkms status 2>/dev/null | grep -E 'macbookair6-cs4208|cs420x' | sed 's/^/    /')
 		echo "  dkms:"; echo "${d:-    (no package installed)}"
+		local bv
+		bv=$(sed -n 's|^ *macbookair6-cs4208/\([^,]*\),.*|\1|p' <<< "$d" | head -n1)
+		case "$bv" in
+		"") echo "  build: none (stock driver)" ;;
+		*-dev.g*) echo "  build: development ($bv)" ;;
+		*) echo "  build: release" ;;
+		esac
 	else
 		echo "  dkms: not installed"
 	fi

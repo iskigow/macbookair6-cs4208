@@ -121,6 +121,19 @@ sed -i 's/ =p / =_ /' "$ctl"
 (cd "$work/dd/off" && EVIDENCE_SYSROOT="$work/dd/root" "$script" >/dev/null 2>&1)
 grep -q '^  debug_messages: off' "$work"/dd/off/evidence-*.txt 2>/dev/null && ok "debug messages reported off" || bad "debug messages off not reported"
 
+# 8. development builds are marked as such
+mkdir -p "$work/b/bin" "$work/b/root/sys" "$work/b/dev" "$work/b/rel"
+build_of() { # <dkms status line> <dir> -> the report's build line
+	printf '#!/bin/sh\n[ "$1" = status ] && echo "%s"\n' "$1" > "$work/b/bin/dkms"
+	chmod +x "$work/b/bin/dkms"
+	(cd "$2" && PATH="$work/b/bin:$PATH" EVIDENCE_SYSROOT="$work/b/root" "$script" >/dev/null 2>&1)
+	grep '^  build:' "$2"/evidence-*.txt 2>/dev/null
+}
+l=$(build_of "macbookair6-cs4208/0.1.3-dev.g1a2b3c4, 7.0.0-44-generic, x86_64: installed" "$work/b/dev")
+[ "$l" = "  build: development (0.1.3-dev.g1a2b3c4)" ] && ok "development build reported" || bad "dev build line: '$l'"
+l=$(build_of "macbookair6-cs4208/0.1.2, 7.0.0-44-generic, x86_64: installed" "$work/b/rel")
+[ "$l" = "  build: release" ] && ok "release build reported" || bad "release build line: '$l'"
+
 # 7. unknown option
 "$script" --bogus > /dev/null 2>&1; rc=$?
 [ $rc -eq 2 ] && ok "unknown option rejected (2)" || bad "unknown option rc=$rc"

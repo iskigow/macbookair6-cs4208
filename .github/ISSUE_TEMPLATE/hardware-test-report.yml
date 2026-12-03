@@ -27,7 +27,7 @@ body:
     id: version
     attributes:
       label: Version tested
-      description: Release tag or commit (e.g. v0.1.0).
+      description: Release tag (e.g. v0.1.0), or the development build version and commit from the evidence file ("build:" line).
     validations:
       required: true
   - type: input

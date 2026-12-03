@@ -124,6 +124,43 @@ sudo dkms remove macbookair6-cs4208/$OLD --all
 sudo rm -r /usr/src/macbookair6-cs4208-$OLD
 ```
 
+### Testing unreleased code (development builds)
+
+To test a fix before it is released (the current `main` or an open pull
+request), build it straight from source with `scripts/install-dev.sh`.
+This is **not a release**:
+
+> Installing a development build is entirely at your own risk. Make sure
+> you understand what it contains. Pull requests from third parties and
+> modified forks are not reviewed by the maintainer, who cannot guarantee
+> their safety and cannot be held liable for any damage they cause.
+
+Building a pull request runs its code as root and inside the kernel: only
+install pull requests of this repository that you were asked to test, and
+read the diff first. The script waits until you have read the warning,
+then lists the commits and changed files (for `main`, since the last
+release; for a pull request, against `main`), offers the full diff, and
+installs only after you type `yes`.
+
+Remove any installed version first (see [Upgrade](#upgrade)), then, from
+an up-to-date clone:
+
+```sh
+scripts/install-dev.sh pr <N>      # pull request <N>
+scripts/install-dev.sh main        # or the current main branch
+sudo reboot
+```
+
+The build is installed as `<version>-dev.g<commit>`, so `dkms status` and
+the evidence report show that it is a development build; say so, with
+that version, when you report. To go back to a release:
+
+```sh
+scripts/install-dev.sh --remove
+```
+
+then install the release with the commands in [Install](#install).
+
 ## Uninstall
 
 ```sh

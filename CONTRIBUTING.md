@@ -25,6 +25,8 @@ patch series, so it follows the kernel's development process.
   warnings.
 - **Hardware evidence:** driver changes need a test on a MacBookAir6,x;
   attach the output of `scripts/collect-evidence.sh` to the pull request.
+  Others can test an open pull request with `scripts/install-dev.sh pr <N>`
+  (a development build, at their own risk; see the README).
 - **Signed commits, through a pull request:** changes reach `main` only
   through a pull request, and `main` only accepts commits with a verified
   GitHub signature (GPG, SSH or S/MIME). Force pushes and deleting `main`
