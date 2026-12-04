@@ -7,6 +7,9 @@
 #   scripts/collect-evidence.sh            facts only
 #   scripts/collect-evidence.sh --record   also records 5 s from the default
 #                                          input (2 s silence, then speech)
+#   scripts/collect-evidence.sh --buttons  also records the headset button
+#                                          key events for 20 s (needs evtest
+#                                          and sudo)
 #   scripts/collect-evidence.sh --debug-on   log the driver's headset mic
 #   scripts/collect-evidence.sh --debug-off  messages (needs sudo; off again
 #                                            after a reboot)
@@ -26,9 +29,11 @@
 set -u
 VERSION=1
 record=0
+buttons=0
 for a in "$@"; do
 	case "$a" in
 	--record) record=1 ;;
+	--buttons) buttons=1 ;;
 	--debug-on|--debug-off)
 		[ "$a" = --debug-on ] && flag=+p || flag=-p
 		echo "running: echo 'module snd_hda_codec_cs420x $flag' | sudo tee /proc/dynamic_debug/control"
@@ -36,7 +41,7 @@ for a in "$@"; do
 			{ echo "failed (is the module loaded?)" >&2; exit 1; }
 		echo "driver debug messages: ${a#--debug-}"
 		exit 0 ;;
-	-h|--help) sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '3,/^set -u$/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
 	*) echo "unknown option: $a (see --help)" >&2; exit 2 ;;
 	esac
 done
@@ -142,6 +147,10 @@ report() {
 	fi
 	echo
 
+	echo "[buttons]"
+	button_report
+	echo
+
 	echo "[power]"
 	echo "  power_save: $(rd "$SYS/module/snd_hda_intel/parameters/power_save")"
 	echo "  power_save_controller: $(rd "$SYS/module/snd_hda_intel/parameters/power_save_controller")"
@@ -189,6 +198,47 @@ report() {
 
 	echo "[codec dump]"
 	if [ -n "$cfile" ]; then sed 's/^/  /' "$cfile"; else echo "  not detected"; fi
+}
+
+# KEY_VOLUMEDOWN 114, KEY_VOLUMEUP 115, KEY_PLAYPAUSE 164
+has_key() { # <KEY bitmap, 64-bit words, highest first> <code> -> 0 if set
+	local -a w
+	read -r -a w <<< "$1"
+	local i=$(( ${#w[@]} - 1 - $2 / 64 ))
+	[ "$i" -ge 0 ] && (( (16#${w[$i]} >> ($2 % 64)) & 1 ))
+}
+
+button_report() {
+	local devs=$PROC/bus/input/devices name="" ev="" keys="" rec="" found=0 l
+	yn() { has_key "$keys" "$1" && echo yes || echo no; }
+	while IFS= read -r l; do
+		case "$l" in
+		'N: Name="'*) name=${l#N: Name=\"}; name=${name%\"} ;;
+		'H: Handlers='*) ev=$(grep -o 'event[0-9]*' <<< "$l") ;;
+		'B: KEY='*) keys=${l#B: KEY=} ;;
+		'')
+			if [[ $name == "HDA Intel PCH"* ]]; then
+				found=1
+				echo "  $name ($ev): playpause=$(yn 164) volumeup=$(yn 115) volumedown=$(yn 114)"
+				[ -z "$rec" ] && [ -n "$keys" ] && rec=$ev
+			fi
+			name="" ev="" keys="" ;;
+		esac
+	done < <(cat "$devs" 2>/dev/null; echo)
+	[ $found -eq 1 ] || echo "  inputs: none found"
+	if [ $buttons -eq 0 ]; then
+		echo "  button_events: not requested (use --buttons)"
+	elif ! have "${EVIDENCE_EVTEST:-evtest}"; then
+		echo "  button_events: skipped (evtest not installed: sudo apt install evtest)"
+	elif [ -z "$rec" ]; then
+		echo "  button_events: skipped (no input with headset button keys)"
+	else
+		local secs=${EVIDENCE_BUTTON_SECONDS:-20}
+		echo "Press each headset button now, one at a time ($secs s)..." >&2
+		echo "  button_events ($rec, $secs s):"
+		sudo timeout "$secs" "${EVIDENCE_EVTEST:-evtest}" "/dev/input/$rec" 2>/dev/null |
+			grep '^Event: time.*EV_KEY' | sed 's/^/    /'
+	fi
 }
 
 do_record() {

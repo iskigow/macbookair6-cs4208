@@ -134,6 +134,53 @@ l=$(build_of "macbookair6-cs4208/0.1.3-dev.g1a2b3c4, 7.0.0-44-generic, x86_64: i
 l=$(build_of "macbookair6-cs4208/0.1.2, 7.0.0-44-generic, x86_64: installed" "$work/b/rel")
 [ "$l" = "  build: release" ] && ok "release build reported" || bad "release build line: '$l'"
 
+# 9. headset button keys and events
+mkdir -p "$work/k/root/proc/bus/input" "$work/k/root/sys" "$work/k/bin" "$work/k/a" "$work/k/b" "$work/k/c" "$work/k/d"
+devs="$work/k/root/proc/bus/input/devices"
+dev_block() { # <name> <event> [KEY bitmap]
+	printf 'I: Bus=0000 Vendor=0000 Product=0000 Version=0000\nN: Name="%s"\nH: Handlers=kbd %s\nB: EV=%s\n' \
+		"$1" "$2" "${3:+23}"
+	[ -n "${3:-}" ] && printf 'B: KEY=%s\n' "$3"
+	printf 'B: SW=4\n\n'
+}
+# KEY_VOLUMEDOWN 114, KEY_VOLUMEUP 115, KEY_PLAYPAUSE 164 (64-bit words, highest first)
+{ dev_block "HDA Intel PCH Mic" event10; dev_block "HDA Intel PCH Headphone" event11 "1000000000 c000000000000 0"; } > "$devs"
+rep_in() { # <dir> <args...> -> report path
+	local d=$1; shift
+	(cd "$d" && EVIDENCE_SYSROOT="$work/k/root" "$script" "$@" >/dev/null 2>&1)
+	ls "$d"/evidence-*.txt 2>/dev/null | head -1
+}
+r=$(rep_in "$work/k/a")
+grep -q '^  HDA Intel PCH Headphone (event11): playpause=yes volumeup=yes volumedown=yes$' "$r" 2>/dev/null &&
+	ok "button keys of the headphone input listed" || bad "button keys: $(grep -A3 '^\[buttons\]' "$r" 2>/dev/null)"
+grep -q '^  HDA Intel PCH Mic (event10): playpause=no volumeup=no volumedown=no$' "$r" 2>/dev/null &&
+	ok "input without keys listed as no" || bad "input without keys: $(grep 'PCH Mic' "$r" 2>/dev/null)"
+grep -q '^  button_events: not requested (use --buttons)$' "$r" 2>/dev/null && ok "events not recorded by default" || bad "events line missing"
+r=$(EVIDENCE_EVTEST=/nonexistent/evtest rep_in "$work/k/b" --buttons); rc=$?
+grep -q '^  button_events: skipped (evtest not installed: sudo apt install evtest)$' "$r" 2>/dev/null &&
+	ok "--buttons without evtest says how to install it" || bad "--buttons without evtest: $(grep button_events "$r" 2>/dev/null)"
+cat > "$work/k/bin/evtest" <<'EOF'
+#!/bin/sh
+echo "Input device name: \"HDA Intel PCH Headphone\""
+echo "    Event type 1 (EV_KEY)"
+echo "      Event code 164 (KEY_PLAYPAUSE)"
+echo "Event: time 1.000001, type 1 (EV_KEY), code 164 (KEY_PLAYPAUSE), value 1"
+echo "Event: time 1.000002, -------------- SYN_REPORT ------------"
+echo "Event: time 1.000003, type 1 (EV_KEY), code 164 (KEY_PLAYPAUSE), value 0"
+echo "Event: time 1.000004, type 5 (EV_SW), code 2 (SW_HEADPHONE_INSERT), value 1"
+EOF
+printf '#!/bin/sh\n"$@"\n' > "$work/k/bin/sudo"
+chmod +x "$work/k/bin/evtest" "$work/k/bin/sudo"
+r=$(PATH="$work/k/bin:$PATH" EVIDENCE_EVTEST="$work/k/bin/evtest" EVIDENCE_BUTTON_SECONDS=1 rep_in "$work/k/c" --buttons)
+grep -q '^  button_events (event11, 1 s):$' "$r" 2>/dev/null && ok "--buttons records the headphone input" || bad "--buttons header: $(grep button_events "$r" 2>/dev/null)"
+[ "$(grep -c 'EV_KEY' "$r" 2>/dev/null)" -eq 2 ] && ok "--buttons keeps the key events" || bad "--buttons key events: $(grep -c EV_KEY "$r" 2>/dev/null)"
+grep -q 'EV_SW\|SYN_REPORT' "$r" 2>/dev/null && bad "--buttons keeps non-key events" || ok "--buttons drops non-key events"
+no_leaks "$r" "--buttons"
+: > "$devs"
+r=$(EVIDENCE_EVTEST="$work/k/bin/evtest" rep_in "$work/k/d" --buttons)
+grep -q '^  inputs: none found$' "$r" 2>/dev/null && ok "no HDA inputs reported" || bad "no inputs: $(grep -A2 '^\[buttons\]' "$r" 2>/dev/null)"
+"$script" --help | grep -q "without the hardware or driver" && ok "--help prints the whole header" || bad "--help cut short"
+
 # 7. unknown option
 "$script" --bogus > /dev/null 2>&1; rc=$?
 [ $rc -eq 2 ] && ok "unknown option rejected (2)" || bad "unknown option rc=$rc"

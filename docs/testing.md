@@ -135,3 +135,49 @@ logged. Open a *Hardware test report* issue, attach the `evidence-*.txt` files
 and fill in the result of each step above. Read the files first: they
 should contain no personal data, and you can edit anything you do not
 want to share.
+
+## 9. Headset buttons (testing a pull request)
+
+Headset buttons are not in a release yet. If you were asked to test a
+pull request that adds them, install it as a development build
+(README, "Testing unreleased code"), at your own risk:
+
+```sh
+scripts/install-dev.sh pr <N>
+sudo reboot
+scripts/collect-evidence.sh --debug-on
+```
+
+You need a headset with a mic and a play/pause button (one with volume
+buttons too, if you have it) and, if possible, 3-pole headphones without
+a mic. Open a music player and play something. Each press of a button
+should do exactly one thing, at the moment you press it; holding a
+button also counts as one press.
+
+1. Plug the headset and wait 3 seconds. Press play/pause 5 times, about
+   1 second apart: the music pauses and resumes 5 times.
+2. Hold play/pause for 2 seconds, release, then press it once quickly:
+   two actions in total.
+3. If the headset has volume buttons: press volume up 5 times, then
+   volume down 5 times. The volume moves one step per press, in the
+   right direction.
+4. Unplug and plug the headset 5 times, slowly and quickly: the music
+   must not pause or resume by itself, and the volume must not change.
+5. With 3-pole headphones: plug and unplug them 5 times. Nothing must
+   pause or change.
+6. With the headset plugged, run step 1 of this protocol (the mic must
+   still record your voice).
+
+Then collect the report and record the button keys (it asks for `sudo`
+and needs `evtest`, `sudo apt install evtest`; press each button once
+while it records):
+
+```sh
+scripts/collect-evidence.sh --buttons
+scripts/collect-evidence.sh --debug-off
+```
+
+Report on the pull request, or with a *Hardware test report* issue
+linking it: the headset model, which steps worked, and the evidence
+file. Go back to a release afterwards with
+`scripts/install-dev.sh --remove` (README).
