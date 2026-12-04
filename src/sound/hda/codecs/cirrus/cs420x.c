@@ -227,7 +227,10 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
  * bit 7 on the release. Bits 9 and 11 are set on every event caused by
  * the plug contacts moving (a "press" when the plug is pulled out) or by
  * enabling the detection, and never on a real press, so such presses are
- * dropped.
+ * dropped. The codec also decodes the volume buttons of headsets that
+ * have them: bit 2 is set when volume up is pressed, bit 1 for volume
+ * down and bit 5 on their release; the macOS driver ignores them while
+ * bit 11 is set, and so does this one.
  *
  * The stock jack layer reports a button as a press immediately followed
  * by a release, so each press is reported as one key click when it
@@ -250,6 +253,9 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
  * sleep, cs_suspend() waits for a running hsmic_work. The button
  * callback only reads the event and does not access the codec.
  */
+#define CS4208_BTN_EV_VOLDOWN	BIT(1)	/* volume down pressed */
+#define CS4208_BTN_EV_VOLUP	BIT(2)	/* volume up pressed */
+#define CS4208_BTN_EV_VOL_RELEASE BIT(5) /* volume button released */
 #define CS4208_BTN_EV_PRESS	BIT(6)	/* mic line shorted (play/pause) */
 #define CS4208_BTN_EV_RELEASE	BIT(7)	/* mic line released */
 #define CS4208_BTN_EV_PLUG	BIT(9)	/* plug contacts moving */
@@ -257,6 +263,8 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
 
 static const struct hda_jack_keymap cs4208_mba6_btn_keymap[] = {
 	{ SND_JACK_BTN_0, KEY_PLAYPAUSE },
+	{ SND_JACK_BTN_2, KEY_VOLUMEUP },
+	{ SND_JACK_BTN_3, KEY_VOLUMEDOWN },
 	{}
 };
 
@@ -331,14 +339,29 @@ static void cs4208_mba6_btn_cb(struct hda_codec *codec,
 {
 	struct cs_spec *spec = codec->spec;
 	unsigned int ev = cb->unsol_res & ~AC_UNSOL_RES_TAG;
+	int btn = 0;
 
 	if (!READ_ONCE(spec->btn_enabled)) {
 		codec_dbg(codec, "headset button event 0x%x ignored\n", ev);
 		return;
 	}
 	WRITE_ONCE(spec->btn_last_event, jiffies);
-	if (ev & (CS4208_BTN_EV_RELEASE | CS4208_BTN_EV_PLUG))
+	if (ev & (CS4208_BTN_EV_RELEASE | CS4208_BTN_EV_VOL_RELEASE |
+		  CS4208_BTN_EV_PLUG))
 		WRITE_ONCE(spec->btn_held, false);
+	if (!(ev & (CS4208_BTN_EV_NOISE | CS4208_BTN_EV_PLUG))) {
+		if (ev & CS4208_BTN_EV_VOLUP)
+			btn = SND_JACK_BTN_2;
+		else if (ev & CS4208_BTN_EV_VOLDOWN)
+			btn = SND_JACK_BTN_3;
+	}
+	if (btn) {
+		codec_dbg(codec, "headset button: volume %s (0x%x)\n",
+			  btn == SND_JACK_BTN_2 ? "up" : "down", ev);
+		WRITE_ONCE(spec->btn_held, true);
+		snd_hda_jack_set_button_state(codec, CS4208_VENDOR_NID, btn);
+		return;
+	}
 	if (!(ev & CS4208_BTN_EV_PRESS))
 		return;
 	if (!(ev & CS4208_BTN_EV_PLUG))
