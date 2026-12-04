@@ -7,8 +7,10 @@
 
 #include <linux/delay.h>
 #include <linux/init.h>
+#include <linux/input.h>
 #include <linux/slab.h>
 #include <linux/module.h>
+#include <linux/pm_runtime.h>
 #include <linux/workqueue.h>
 #include <sound/core.h>
 #include <linux/pci.h>
@@ -35,6 +37,10 @@ struct cs_spec {
 	struct delayed_work hsmic_work;
 	int hp_cached; /* last settled HP jack state, -1: unknown */
 	struct delayed_work hp_verify_work;
+	bool btn_enabled; /* headset button detection is on */
+	bool btn_held; /* play/pause pressed and not released yet */
+	unsigned long btn_last_event; /* jiffies of the last button event */
+	unsigned int hsmic_waits; /* probes postponed for the buttons */
 	struct hda_codec *codec;
 
 	hda_nid_t vendor_nid;
@@ -209,6 +215,173 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
 	snd_hda_jack_report_sync(codec);
 }
 
+/*
+ * MacBookAir6,x headset buttons
+ *
+ * The vendor widget detects a short of the headset mic line (the
+ * play/pause button of any headset with a mic) and reports it with its
+ * own unsolicited response: vendor verb 0x7f1 enables it, the low six
+ * bits of its value being the tag. The macOS driver enables it after
+ * the headset was identified, with the sequence of
+ * cs4208_mba6_btn_enable(). Bit 6 of the event is set on a press and
+ * bit 7 on the release. Bits 9 and 11 are set on every event caused by
+ * the plug contacts moving (a "press" when the plug is pulled out) or by
+ * enabling the detection, and never on a real press, so such presses are
+ * dropped.
+ *
+ * The stock jack layer reports a button as a press immediately followed
+ * by a release, so each press is reported as one key click when it
+ * happens; a held button is one click.
+ *
+ * The coefficients used by the detection make the mic presence probe
+ * fail, and the codec keeps them over a warm reboot or a driver reload,
+ * so before each probe they are set back to their idle values (measured
+ * before the detection was ever enabled), and the detection is enabled
+ * again when a mic is found. A pressed button shorts the mic line and
+ * the probe would take the headset for headphones, so the probe waits
+ * while a button is held or was used in the last second (at most 30
+ * seconds). Presses less than about 100 ms after a release also carry
+ * bit 11 and are not reported.
+ *
+ * Vendor coefficient accesses (an index write followed by a data
+ * access) are only made from cs_init(), from cs_remove() once the works
+ * are disabled, and from hsmic_work, which holds a power reference while
+ * it runs, so they cannot interleave with a runtime resume; on system
+ * sleep, cs_suspend() waits for a running hsmic_work. The button
+ * callback only reads the event and does not access the codec.
+ */
+#define CS4208_BTN_EV_PRESS	BIT(6)	/* mic line shorted (play/pause) */
+#define CS4208_BTN_EV_RELEASE	BIT(7)	/* mic line released */
+#define CS4208_BTN_EV_PLUG	BIT(9)	/* plug contacts moving */
+#define CS4208_BTN_EV_NOISE	BIT(11)	/* release or spurious short */
+
+static const struct hda_jack_keymap cs4208_mba6_btn_keymap[] = {
+	{ SND_JACK_BTN_0, KEY_PLAYPAUSE },
+	{}
+};
+
+static void cs4208_mba6_hsbias_clamp(struct hda_codec *codec, bool on)
+{
+	unsigned int coef = cs_vendor_coef_get(codec, 0x1c);
+
+	if (on)
+		coef |= 0x142;
+	else
+		coef = (coef & ~0x142) | 0x102;
+	cs_vendor_coef_set(codec, 0x1c, coef);
+}
+
+static void cs4208_mba6_btn_enable(struct hda_codec *codec)
+{
+	struct cs_spec *spec = codec->spec;
+	struct hda_jack_tbl *jack;
+	unsigned int coef, pinctl;
+
+	jack = snd_hda_jack_tbl_get(codec, CS4208_VENDOR_NID);
+	if (!jack || spec->btn_enabled)
+		return;
+
+	coef = cs_vendor_coef_get(codec, 0x1c);
+	cs_vendor_coef_set(codec, 0x1c, coef & ~0x1000);
+	if (cs_vendor_coef_get(codec, 0x1f) & 0x800) {
+		msleep(125);
+		if (cs_vendor_coef_get(codec, 0x1f) & 0x800)
+			codec_dbg(codec, "headset buttons: line still busy\n");
+	}
+	snd_hda_codec_write(codec, CS4208_VENDOR_NID, 0, 0x7f1,
+			    AC_USRSP_EN | jack->tag);
+	coef = cs_vendor_coef_get(codec, 0x1d);
+	cs_vendor_coef_set(codec, 0x1d, (coef & ~0x3ffe) | 0x0ff4);
+	/* restart the mic bias with the clamp off, as the macOS driver */
+	cs4208_mba6_hsbias_clamp(codec, false);
+	pinctl = snd_hda_codec_read(codec, CS4208_HSMIC_PIN, 0,
+				    AC_VERB_GET_PIN_WIDGET_CONTROL, 0);
+	snd_hda_codec_write(codec, CS4208_HSMIC_PIN, 0,
+			    AC_VERB_SET_PIN_WIDGET_CONTROL,
+			    pinctl & ~AC_PINCTL_VREFEN);
+	coef = cs_vendor_coef_get(codec, 0x1c);
+	cs_vendor_coef_set(codec, 0x1c, coef | 0x5000);
+	snd_hda_codec_write(codec, CS4208_HSMIC_PIN, 0,
+			    AC_VERB_SET_PIN_WIDGET_CONTROL, pinctl);
+	cs4208_mba6_hsbias_clamp(codec, true);
+	WRITE_ONCE(spec->btn_last_event, jiffies - msecs_to_jiffies(1000));
+	WRITE_ONCE(spec->btn_enabled, true);
+	codec_dbg(codec, "headset buttons on\n");
+}
+
+/* also clears what an earlier driver instance may have left enabled */
+static void cs4208_mba6_btn_disable(struct hda_codec *codec)
+{
+	struct cs_spec *spec = codec->spec;
+	unsigned int coef;
+
+	if (spec->btn_enabled)
+		codec_dbg(codec, "headset buttons off\n");
+	WRITE_ONCE(spec->btn_enabled, false);
+	WRITE_ONCE(spec->btn_held, false);
+	snd_hda_codec_write(codec, CS4208_VENDOR_NID, 0, 0x7f1, 0);
+	coef = cs_vendor_coef_get(codec, 0x1c);
+	cs_vendor_coef_set(codec, 0x1c, coef & ~0x5040);
+	coef = cs_vendor_coef_get(codec, 0x1d);
+	cs_vendor_coef_set(codec, 0x1d, (coef & ~0x3ffe) | 0x0bde);
+}
+
+static void cs4208_mba6_btn_cb(struct hda_codec *codec,
+			       struct hda_jack_callback *cb)
+{
+	struct cs_spec *spec = codec->spec;
+	unsigned int ev = cb->unsol_res & ~AC_UNSOL_RES_TAG;
+
+	if (!READ_ONCE(spec->btn_enabled)) {
+		codec_dbg(codec, "headset button event 0x%x ignored\n", ev);
+		return;
+	}
+	WRITE_ONCE(spec->btn_last_event, jiffies);
+	if (ev & (CS4208_BTN_EV_RELEASE | CS4208_BTN_EV_PLUG))
+		WRITE_ONCE(spec->btn_held, false);
+	if (!(ev & CS4208_BTN_EV_PRESS))
+		return;
+	if (!(ev & CS4208_BTN_EV_PLUG))
+		WRITE_ONCE(spec->btn_held, true);
+	if (ev & (CS4208_BTN_EV_PLUG | CS4208_BTN_EV_NOISE)) {
+		codec_dbg(codec, "headset button: spurious press 0x%x\n", ev);
+		return;
+	}
+	codec_dbg(codec, "headset button: play/pause (0x%x)\n", ev);
+	snd_hda_jack_set_button_state(codec, CS4208_VENDOR_NID,
+				      SND_JACK_BTN_0);
+}
+
+/* is a button in use, so that the mic probe must wait? */
+static bool cs4208_mba6_btn_busy(struct hda_codec *codec)
+{
+	struct cs_spec *spec = codec->spec;
+	bool lost;
+
+	hda_nid_t hp_pin = spec->gen.autocfg.hp_pins[0];
+
+	if (!spec->btn_enabled)
+		return false;
+	/* no plug, no button: the mic is gone, probe at once */
+	if (!hp_pin || !snd_hda_jack_detect(codec, hp_pin))
+		return false;
+	/*
+	 * No button event can come if the codec lost its state (system
+	 * sleep). The read also keeps the codec from runtime-suspending,
+	 * which would cancel the postponed probe.
+	 */
+	snd_hda_power_up(codec);
+	lost = !snd_hda_codec_read(codec, CS4208_VENDOR_NID, 0, 0xff1, 0);
+	snd_hda_power_down(codec);
+	if (lost) {
+		WRITE_ONCE(spec->btn_held, false);
+		return false;
+	}
+	return READ_ONCE(spec->btn_held) ||
+	       time_before(jiffies, READ_ONCE(spec->btn_last_event) +
+				    msecs_to_jiffies(1000));
+}
+
 static void cs4208_mba6_hsmic_work(struct work_struct *work)
 {
 	struct cs_spec *spec = container_of(to_delayed_work(work),
@@ -217,7 +390,18 @@ static void cs4208_mba6_hsmic_work(struct work_struct *work)
 	hda_nid_t hp_pin = spec->gen.autocfg.hp_pins[0];
 	bool present = false;
 
+	/* a pressed button shorts the mic line: probe once it is idle */
+	if (spec->hsmic_waits < 100 && cs4208_mba6_btn_busy(codec)) {
+		if (!spec->hsmic_waits++)
+			codec_dbg(codec, "headset mic probe postponed (buttons in use)\n");
+		mod_delayed_work(system_wq, &spec->hsmic_work,
+				 msecs_to_jiffies(300));
+		return;
+	}
+	spec->hsmic_waits = 0;
+
 	snd_hda_power_up(codec);
+	cs4208_mba6_btn_disable(codec);
 	/* act on the settled HP state, not on the one that scheduled us */
 	if (hp_pin && snd_hda_jack_detect(codec, hp_pin)) {
 		snd_hda_codec_write(codec, CS4208_HSMIC_PIN, 0,
@@ -230,6 +414,8 @@ static void cs4208_mba6_hsmic_work(struct work_struct *work)
 			  present ? "present" : "absent");
 		cs4208_mba6_hsmic_set(codec, present);
 	}
+	if (present)
+		cs4208_mba6_btn_enable(codec);
 	snd_hda_power_down(codec);
 }
 
@@ -266,6 +452,8 @@ static void cs4208_mba6_hp_jack_cb(struct hda_codec *codec,
 
 	spec->hp_cached = snd_hda_jack_detect(codec,
 					      spec->gen.autocfg.hp_pins[0]);
+	if (!spec->hp_cached)
+		WRITE_ONCE(spec->btn_held, false);
 	cs4208_mba6_hsmic_update(codec);
 }
 
@@ -846,6 +1034,18 @@ static void cs4208_fixup_mba6_hsmic(struct hda_codec *codec,
 	struct cs_spec *spec = codec->spec;
 	hda_nid_t hp_pin;
 
+	if (action == HDA_FIXUP_ACT_BUILD) {
+		/* the button keys belong to the headphone jack input */
+		hp_pin = spec->gen.autocfg.hp_pins[0];
+		if (!hp_pin || snd_hda_jack_bind_keymap(codec, CS4208_VENDOR_NID,
+							cs4208_mba6_btn_keymap,
+							hp_pin))
+			snd_hda_jack_add_kctl(codec, CS4208_VENDOR_NID,
+					      "Headset Jack", false,
+					      SND_JACK_HEADSET,
+					      cs4208_mba6_btn_keymap);
+		return;
+	}
 	if (action == HDA_FIXUP_ACT_PROBE) {
 		hp_pin = spec->gen.autocfg.hp_pins[0];
 		if (!hp_pin)
@@ -868,6 +1068,9 @@ static void cs4208_fixup_mba6_hsmic(struct hda_codec *codec,
 	INIT_DELAYED_WORK(&spec->hsmic_work, cs4208_mba6_hsmic_work);
 	spec->hp_cached = -1;
 	INIT_DELAYED_WORK(&spec->hp_verify_work, cs4208_mba6_hp_verify_work);
+	if (IS_ERR(snd_hda_jack_detect_enable_callback(codec, CS4208_VENDOR_NID,
+						       cs4208_mba6_btn_cb)))
+		codec_warn(codec, "cannot enable the headset buttons\n");
 	/*
 	 * The ADC input amp is shared by all connection indices: writing the
 	 * (muted) amp of an unused input mutes the selected one as well.
@@ -1047,6 +1250,10 @@ static void cs_remove(struct hda_codec *codec)
 		 */
 		disable_delayed_work_sync(&spec->hp_verify_work);
 		disable_delayed_work_sync(&spec->hsmic_work);
+		/* leave the coefficients as the next probe expects them */
+		snd_hda_power_up(codec);
+		cs4208_mba6_btn_disable(codec);
+		snd_hda_power_down(codec);
 	}
 	snd_hda_gen_remove(codec);
 }
@@ -1055,10 +1262,18 @@ static int cs_suspend(struct hda_codec *codec)
 {
 	struct cs_spec *spec = codec->spec;
 
-	/* not _sync: the work takes a power reference by itself */
 	if (spec->mba6_hsmic) {
+		/* not _sync: the works take a power reference by themselves */
 		cancel_delayed_work(&spec->hp_verify_work);
-		cancel_delayed_work(&spec->hsmic_work);
+		/*
+		 * On system sleep runtime PM is disabled, so a running probe
+		 * cannot be waiting for this suspend: let it finish rather
+		 * than run its coefficient sequences across the sleep.
+		 */
+		if (pm_runtime_enabled(hda_codec_dev(codec)))
+			cancel_delayed_work(&spec->hsmic_work);
+		else
+			cancel_delayed_work_sync(&spec->hsmic_work);
 	}
 	return 0;
 }
