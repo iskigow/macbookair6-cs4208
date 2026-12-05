@@ -30,11 +30,31 @@ patch series, so it follows the kernel's development process.
 - **Signed commits, through a pull request:** changes reach `main` only
   through a pull request, and `main` only accepts commits with a verified
   GitHub signature (GPG, SSH or S/MIME). Force pushes and deleting `main`
-  are refused. The maintainer merges by fast-forward, so your signed
-  commit lands unchanged.
+  are refused.
+- **How pull requests are merged:** a pull request that sits on top of
+  the current `main` is merged by fast-forward; otherwise it is merged
+  with a merge commit. Either way your signed commits land unchanged,
+  with your own signature, and you are not asked to rebase.
+  `git log --first-parent main` lists the merged pull requests.
 - Before pushing, run the scripts in `tests/`. The pre-push hook
   (`ln -s ../../scripts/pre-push .git/hooks/pre-push`) runs
   `scripts/check-publish.sh` on every push.
+
+## From this repository to the kernel
+
+The patch series sent to the kernel is not the history of `main` as it
+is: it is generated when it is sent, from the commits that change the
+driver between two release tags, and applied to the ALSA tree
+(`sound.git`). For example, this lists them in order, leaving out merge
+commits and repository-only commits (scripts, documentation,
+packaging):
+
+```sh
+git log --no-merges --reverse --oneline <previous tag>..<new tag> -- src/sound
+```
+
+This is why each driver change must be one commit that makes sense as a
+kernel patch on its own.
 
 ## Developer Certificate of Origin
 
@@ -98,8 +118,9 @@ release. Users following the README install the latest release tag.
    needs another number than `VERSION` says (for example `0.2.0`), set
    it with `scripts/set-version.sh` in an earlier commit of the same
    pull request.
-2. Merge it (fast-forward), then tag the commit just before the bump and
-   push the tag:
+2. Merge it by fast-forward (rebase it on `main` first if needed: the tag
+   goes on `main^`, which is the commit before the bump only when the
+   bump is the last commit), then tag that commit and push the tag:
 
    ```sh
    git tag -s v<version> -m "v<version>" main^
