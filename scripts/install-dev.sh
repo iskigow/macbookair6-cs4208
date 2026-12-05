@@ -22,7 +22,7 @@ srcdir=${INSTALL_DEV_SRCDIR:-/usr/src}
 remote=${INSTALL_DEV_REMOTE:-origin}
 
 die() { echo "$*" >&2; exit 1; }
-usage() { sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,/^set -u$/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 g() { git -C "$here" "$@"; }
 
 installed() { # versions of the package known to DKMS, one per line

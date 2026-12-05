@@ -55,6 +55,11 @@ run() { # <stdin> <args...>; output in $work/out, rc in $rc
 YES=$'\nyes'   # Enter after the warning, then "yes"
 line_of() { grep -nF -- "$1" "$work/out" | head -n1 | cut -d: -f1; }
 
+# --help prints the whole header, from its first sentence
+h=$("$script" --help)
+[[ $h == "Installs a development build"* ]] && ok "--help starts at the first sentence" || bad "--help starts with: ${h%%$'\n'*}"
+grep -qF "asks for sudo for the DKMS steps." <<< "$h" && ok "--help prints the end of the header" || bad "--help cut short"
+
 # version string
 v=$("$script" --print-version HEAD 2>/dev/null)
 [[ $v =~ $dev_re ]] && ok "dev version format ($v)" || bad "dev version '$v' does not match $dev_re"
