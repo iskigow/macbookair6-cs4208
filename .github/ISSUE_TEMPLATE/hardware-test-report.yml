@@ -47,6 +47,14 @@ body:
         - label: "5. Plug while idle: sound starts in the headset"
         - label: "6. Suspend/resume (lid): plugged, unplugged and plugged during sleep all end on the right device"
         - label: "7. Reboot with the headset plugged: headset mic selected"
+  - type: checkboxes
+    id: buttons
+    attributes:
+      label: Headset buttons (only if you tested a build that has them, docs/testing.md step 9)
+      options:
+        - label: "Play/pause: one action per press, holding counts as one"
+        - label: "Volume +/-: one step per press, right direction"
+        - label: "No action by itself when plugging/unplugging, or with 3-pole headphones"
   - type: textarea
     id: evidence
     attributes:
