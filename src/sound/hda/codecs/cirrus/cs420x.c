@@ -51,6 +51,8 @@ struct cs_spec {
 	bool mikey_mic; /* ... with a mic */
 	bool mikey_want_hs; /* "Input Source" is the headset mic */
 	bool mikey_jack; /* "Headset Mic" jack state */
+	bool mikey_hs_sel; /* the headset mic is selected */
+	int mikey_boost; /* pin 0x0d boost before the headset mic */
 	bool mikey_redo; /* resumed from system sleep: identify again */
 	unsigned int mikey_tries; /* failed identifications of this plug */
 	acpi_handle mikey_handle; /* ACPI device of the Mikey chip */
@@ -571,6 +573,8 @@ static void cs4208_mba6_hp_resume_hold(struct hda_codec *codec)
 #define MBA42_ADC_SEL_MASK	GENMASK(12, 11)
 #define MBA42_ADC_SEL_HEADSET	BIT(11)
 #define MBA42_ADC_SEL_INTERNAL	BIT(12)
+#define MBA42_MIC_PIN		0x0d
+#define MBA42_HSMIC_BOOST	3 /* +30 dB: speech at about -34 dBFS */
 
 struct mikey_io {
 	struct i2c_adapter *adap;
@@ -835,12 +839,31 @@ static void cs420x_mba42_select_mic(struct hda_codec *codec)
 	struct cs_spec *spec = codec->spec;
 	unsigned int coef;
 
+	bool hs = spec->mikey_mic && spec->mikey_want_hs;
+
 	coef = cs_vendor_coef_get(codec, IDX_ADC_CFG) & ~MBA42_ADC_SEL_MASK;
-	if (spec->mikey_mic && spec->mikey_want_hs)
-		coef |= MBA42_ADC_SEL_HEADSET;
-	else
-		coef |= MBA42_ADC_SEL_INTERNAL;
+	coef |= hs ? MBA42_ADC_SEL_HEADSET : MBA42_ADC_SEL_INTERNAL;
 	cs_vendor_coef_set(codec, IDX_ADC_CFG, coef);
+
+	/*
+	 * The headset mic is about 25 dB quieter than needed at the pin's
+	 * 0 dB boost. Its boost is the "Internal Mic Boost" amp, which
+	 * userspace does not touch while the headset mic is in use: raise
+	 * it for the headset mic and give the internal mic its value back.
+	 */
+	if (hs == spec->mikey_hs_sel)
+		return;
+	spec->mikey_hs_sel = hs;
+	if (hs) {
+		spec->mikey_boost = snd_hda_codec_amp_read(codec, MBA42_MIC_PIN,
+							   0, HDA_INPUT, 0) &
+				    HDA_AMP_VOLMASK;
+		snd_hda_codec_amp_stereo(codec, MBA42_MIC_PIN, HDA_INPUT, 0,
+					 HDA_AMP_VOLMASK, MBA42_HSMIC_BOOST);
+	} else {
+		snd_hda_codec_amp_stereo(codec, MBA42_MIC_PIN, HDA_INPUT, 0,
+					 HDA_AMP_VOLMASK, spec->mikey_boost);
+	}
 }
 
 /* named as the jack, so that userspace pairs them */
