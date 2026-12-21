@@ -5,7 +5,8 @@
 The driver now runs this sequence itself (pull request #40): install the
 development build with `scripts/install-dev.sh pr 40` and plug a headset. The
 script below is kept to reproduce the sequence by hand. Tested with room music,
-voice, the plug/unplug cycle and the headset buttons.
+voice, the plug/unplug cycle, the headset buttons and system sleep with a headset
+plugged.
 
 ## The driver version
 
@@ -119,7 +120,6 @@ puts the chip back in reset; a reboot or power-off also does.
 
 ## Still to do
 
-- System sleep and resume with a headset plugged.
 - Plain (3-pole) headphones.
 - Maybe a less noisy mic bias: the hiss could come from the CD3282's regulator
   (LDO level 3); changing it would also affect the remote detection.
