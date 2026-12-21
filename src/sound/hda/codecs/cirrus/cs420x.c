@@ -560,9 +560,9 @@ static void cs4208_mba6_hp_resume_hold(struct hda_codec *codec)
  * 0x39 of the PCH SMBus, behind a TI TS3A8235 jack switch at 0x3b. The
  * ACPI device MKY0 holds it in reset through its H1EN method. When the
  * HP jack is plugged, run the headset identification sequence of the
- * macOS driver on these chips and select the headset mic if one is found.
- * The chip does not identify the headset when the delays of the sequence
- * are stretched, so it runs with fsleep() and nothing else in between.
+ * macOS driver on these chips, with its delays, and select the headset mic
+ * if one is found. A poor contact of the jack makes the identification
+ * fail (no remote, no mic) until the plug is re-seated.
  *
  * Never write TS3A8235 register 3 (status) or register 2 with bits 2:0
  * cleared: headphone playback is distorted in that switch state.
