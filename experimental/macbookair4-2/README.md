@@ -10,8 +10,9 @@ voice and the plug/unplug cycle; the headset buttons are still to be done.
 ## The driver version
 
 - When the headphone jack is plugged, the driver identifies the headset on the
-  Mikey chip (about 1 s, retried up to three times on a poor contact) and, if it
-  has a mic, records from it on both channels.
+  Mikey chip (about 1 s, retried up to three times) and, if it has a mic,
+  records from it on both channels. With a poor contact of the jack every try
+  can fail: re-seat the plug. Plain (3-pole) headphones are not tested yet.
 - The internal mic is named "Internal Mic". The headset mic is reported on a
   "Mic" jack, so PipeWire switches to it automatically and shows the internal mic
   as unavailable while the headset is plugged.
@@ -46,10 +47,13 @@ headset identification macOS reports (`IPHS_ID` 0x1724: registers
 0x0A = 0x47, 0x0B = 0x93), the mic reported present (0x0C bit 1) and the CD3282
 in mode 3 (headset with remote).
 
-What made it work, compared to earlier failed attempts: running the whole
-sequence in one process with macOS's delays (1/10/50/700 ms), keeping the HDA
-codec awake (as macOS only drives the chip while audio is powered), and
-starting with a reset cycle of the chip.
+The first success ran the whole sequence in one process with macOS's delays
+(1/10/50/700 ms). Keeping the HDA codec awake and an extra reset cycle turned out
+not to matter (it also works with the codec suspended). It is not proven that
+the earlier failures came from stretched delays: they show the same readings as
+the later failures caused by a poor contact of the jack (0x0E = 0xD0,
+0x0B = 0x03), and a poor contact makes every try fail until the plug is
+re-seated.
 
 ## Headset mic level and hiss
 
@@ -100,10 +104,6 @@ experimental.
 sudo apt install acpi-call-dkms           # firmware method calls (/proc/acpi/call)
 sudo modprobe i2c-dev
 sudo modprobe acpi_call
-# keep the codec awake while testing: no power saving, and play silence
-echo 0 | sudo tee /sys/module/snd_hda_intel/parameters/power_save
-python3 -c "import wave;w=wave.open('/tmp/silence.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(48000);w.writeframes(bytes(48000*4*60));w.close()"
-pw-play /tmp/silence.wav &                # 60 s of silence to the headphones
 sudo ./mikey-headset.py
 ```
 
