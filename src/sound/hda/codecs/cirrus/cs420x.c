@@ -1134,14 +1134,19 @@ static void cs420x_mba42_hp_jack_cb(struct hda_codec *codec,
 	mod_delayed_work(system_wq, &spec->mikey_work, msecs_to_jiffies(300));
 }
 
-static void cs420x_mba42_mikey_stop(struct hda_codec *codec)
+/*
+ * Put the chip in reset. On system sleep the SMBus controller may already
+ * be suspended: then only use the ACPI reset (@smbus false).
+ */
+static void cs420x_mba42_mikey_stop(struct hda_codec *codec, bool smbus)
 {
 	struct cs_spec *spec = codec->spec;
 	struct mikey_io io = { };
 
 	mutex_lock(&spec->mikey_lock);
 	if (spec->mikey_on) {
-		io.adap = mikey_get_adapter(spec);
+		if (smbus)
+			io.adap = mikey_get_adapter(spec);
 		mikey_off(spec, &io);
 		if (io.adap)
 			i2c_put_adapter(io.adap);
@@ -1965,7 +1970,7 @@ static void cs_remove(struct hda_codec *codec)
 	}
 	if (spec->mba42_hsmic) {
 		disable_delayed_work_sync(&spec->mikey_work);
-		cs420x_mba42_mikey_stop(codec);
+		cs420x_mba42_mikey_stop(codec, true);
 		if (spec->mikey_gpe_installed)
 			acpi_remove_gpe_handler(NULL, spec->mikey_gpe,
 						cs420x_mba42_gpe_handler);
@@ -1998,7 +2003,8 @@ static int cs_suspend(struct hda_codec *codec)
 	 */
 	if (spec->mba42_hsmic && !pm_runtime_enabled(hda_codec_dev(codec))) {
 		cancel_delayed_work_sync(&spec->mikey_work);
-		cs420x_mba42_mikey_stop(codec);
+		cs420x_mba42_mikey_stop(codec, false);
+		cancel_work_sync(&spec->mikey_btn_work);
 		spec->mikey_redo = true;
 	}
 	return 0;
