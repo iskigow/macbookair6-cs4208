@@ -53,6 +53,12 @@ struct cs_spec {
 	bool mikey_jack; /* "Headset Mic" jack state */
 	bool mikey_hs_sel; /* the headset mic is selected */
 	int mikey_boost; /* pin 0x0d boost before the headset mic */
+	struct mutex mikey_lock; /* Mikey chip accesses */
+	u32 mikey_gpe; /* GPE of the Mikey interrupt (MKY0.H1IN) */
+	bool mikey_gpe_installed; /* our handler is installed on it */
+	bool mikey_btn_on; /* button interrupts enabled */
+	u8 mikey_r8; /* CD3282 register 8 (button interrupt mask) */
+	struct work_struct mikey_btn_work;
 	bool mikey_redo; /* resumed from system sleep: identify again */
 	unsigned int mikey_tries; /* failed identifications of this plug */
 	acpi_handle mikey_handle; /* ACPI device of the Mikey chip */
@@ -686,8 +692,9 @@ static int mikey_acpi_h1en(struct cs_spec *spec, bool on)
 }
 
 /*
- * Identify the plugged headset. Returns 1 if it has a mic, 0 if not
- * (the chip is then back in reset) or a negative error.
+ * Identify the plugged headset. Returns 2 if it has a mic and a remote,
+ * 1 if it has a mic only, 0 if not (the chip is then back in reset) or a
+ * negative error.
  */
 static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 {
@@ -747,7 +754,7 @@ static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 		codec_dbg(codec, "Mikey: remote, id 0x%x/0x%x, status 0x%x\n",
 			  cd_rd(io, 0x0a), cd_rd(io, 0x0b), status);
 		if (!io->err && (status & 0x02))
-			return 1;
+			return 2;
 	} else {
 		status = cd_rd(io, 0x0c);
 		codec_dbg(codec, "Mikey: no remote, status 0x%x\n", status);
@@ -770,8 +777,131 @@ off:
 	return err;
 }
 
+static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec);
+
+/*
+ * Headset buttons
+ *
+ * The CD3282 reports the buttons in register 0x0d and pulls its interrupt
+ * line, the H1 GPE of MKY0 (level-triggered, active low), until the
+ * register is read. Bit 6 is a press of the centre button and bit 7 its
+ * release; bits 3:0 give the tone button pressed (bit 1 volume up, bit 0
+ * volume down) and bit 4 its release. Register 8 masks the bits; like the
+ * macOS driver, unmask the release of the centre button only while it is
+ * pressed. Each press is reported as one key click.
+ */
+static const struct hda_jack_keymap cs420x_mba42_btn_keymap[] = {
+	{ SND_JACK_BTN_0, KEY_PLAYPAUSE },
+	{ SND_JACK_BTN_2, KEY_VOLUMEUP },
+	{ SND_JACK_BTN_3, KEY_VOLUMEDOWN },
+	{}
+};
+
+static u32 cs420x_mba42_gpe_handler(acpi_handle gpe_device, u32 gpe,
+				    void *data)
+{
+	struct cs_spec *spec = data;
+
+	/* the GPE stays disabled until the work has read the event */
+	schedule_work(&spec->mikey_btn_work);
+	return ACPI_INTERRUPT_HANDLED;
+}
+
+static void cs420x_mba42_btn_work(struct work_struct *work)
+{
+	struct cs_spec *spec = container_of(work, struct cs_spec,
+					    mikey_btn_work);
+	struct hda_codec *codec = spec->codec;
+	struct mikey_io io = { };
+	int btn = 0;
+	u8 ev;
+
+	mutex_lock(&spec->mikey_lock);
+	if (!spec->mikey_btn_on)
+		goto unlock;
+	io.adap = mikey_get_adapter(spec);
+	if (io.adap) {
+		cd_rd(&io, 0x0e);
+		ev = cd_rd(&io, 0x0d) & ~spec->mikey_r8 & 0xdf;
+		if (ev & 0x40) {
+			btn = SND_JACK_BTN_0;
+			spec->mikey_r8 &= ~0x80;
+		} else if (ev & 0x80) {
+			spec->mikey_r8 |= 0x80;
+		}
+		if (ev & 0x02)
+			btn = SND_JACK_BTN_2;
+		else if (ev & 0x01)
+			btn = SND_JACK_BTN_3;
+		if (ev & 0xc0)
+			cd_wr(&io, 8, spec->mikey_r8);
+		if (io.err)
+			codec_dbg(codec, "Mikey: button read failed (%d)\n",
+				  io.err);
+		else
+			codec_dbg(codec, "Mikey: button event 0x%x\n", ev);
+		i2c_put_adapter(io.adap);
+	}
+	acpi_finish_gpe(NULL, spec->mikey_gpe);
+unlock:
+	mutex_unlock(&spec->mikey_lock);
+
+	if (btn) {
+		snd_hda_power_up(codec);
+		snd_hda_jack_set_button_state(codec, CS420X_VENDOR_NID, btn);
+		snd_hda_jack_report_sync(codec);
+		snd_hda_power_down(codec);
+	}
+}
+
+/* called with mikey_lock held, once a headset with a mic is identified */
+static void mikey_btn_enable(struct cs_spec *spec, struct mikey_io *io,
+			     bool remote)
+{
+	struct hda_codec *codec = spec->codec;
+	unsigned long long gpe;
+
+	if (!spec->mikey_gpe_installed) {
+		acpi_status st;
+
+		st = acpi_evaluate_integer(spec->mikey_handle, "H1IN", NULL,
+					   &gpe);
+		if (ACPI_SUCCESS(st))
+			st = acpi_install_gpe_handler(NULL, gpe,
+						      ACPI_GPE_LEVEL_TRIGGERED,
+						      cs420x_mba42_gpe_handler,
+						      spec);
+		if (ACPI_FAILURE(st)) {
+			codec_warn(codec, "Mikey: cannot handle the headset buttons\n");
+			return;
+		}
+		spec->mikey_gpe = gpe;
+		spec->mikey_gpe_installed = true;
+	}
+	/* clear the pending events, then unmask the buttons */
+	cd_rd(io, 0x0d);
+	cd_rd(io, 0x0e);
+	spec->mikey_r8 = remote ? 0xa0 : 0xbf;
+	cd_wr(io, 8, spec->mikey_r8);
+	cd_wr(io, 9, 0xff);
+	acpi_execute_simple_method(spec->mikey_handle, "H1IP", 0);
+	if (io->err || ACPI_FAILURE(acpi_enable_gpe(NULL, spec->mikey_gpe)))
+		return;
+	spec->mikey_btn_on = true;
+}
+
+/* called with mikey_lock held */
+static void mikey_btn_disable(struct cs_spec *spec)
+{
+	if (!spec->mikey_btn_on)
+		return;
+	spec->mikey_btn_on = false;
+	acpi_disable_gpe(NULL, spec->mikey_gpe);
+}
+
 static void mikey_off(struct cs_spec *spec, struct mikey_io *io)
 {
+	mikey_btn_disable(spec);
 	if (io->adap)
 		mikey_detect_mode(io, 0);
 	spec->mikey_in_reset = !mikey_acpi_h1en(spec, false);
@@ -929,13 +1059,14 @@ static void cs420x_mba42_mikey_work(struct work_struct *work)
 	hp = snd_hda_jack_detect(codec, hp_pin);
 	snd_hda_power_down(codec);
 
+	mutex_lock(&spec->mikey_lock);
 	io.adap = mikey_get_adapter(spec);
 	if (!io.adap) {
 		/* i2c-i801 not loaded yet: try again later */
 		retry = hp;
 		if (!hp && spec->mikey_on)
 			mikey_off(spec, &io);
-		goto update;
+		goto unlock;
 	}
 	if (spec->mikey_redo) {
 		spec->mikey_redo = false;
@@ -947,11 +1078,14 @@ static void cs420x_mba42_mikey_work(struct work_struct *work)
 		spec->mikey_on = false;
 	}
 	if (hp && !spec->mikey_on) {
+		mikey_btn_disable(spec);
 		ret = mikey_identify(spec, &io);
 		if (ret < 0)
 			codec_warn(codec, "Mikey: headset identification failed (%d)\n",
 				   ret);
 		spec->mikey_on = ret > 0;
+		if (spec->mikey_on)
+			mikey_btn_enable(spec, &io, ret == 2);
 		/*
 		 * The identification fails when it runs while the plug is
 		 * still moving or makes a poor contact: try again, as the
@@ -970,7 +1104,8 @@ static void cs420x_mba42_mikey_work(struct work_struct *work)
 		codec_dbg(codec, "headset unplugged\n");
 	}
 	i2c_put_adapter(io.adap);
-update:
+unlock:
+	mutex_unlock(&spec->mikey_lock);
 	if (!hp)
 		spec->mikey_tries = 0;
 	if (retry)
@@ -1004,12 +1139,14 @@ static void cs420x_mba42_mikey_stop(struct hda_codec *codec)
 	struct cs_spec *spec = codec->spec;
 	struct mikey_io io = { };
 
-	if (!spec->mikey_on)
-		return;
-	io.adap = mikey_get_adapter(spec);
-	mikey_off(spec, &io);
-	if (io.adap)
-		i2c_put_adapter(io.adap);
+	mutex_lock(&spec->mikey_lock);
+	if (spec->mikey_on) {
+		io.adap = mikey_get_adapter(spec);
+		mikey_off(spec, &io);
+		if (io.adap)
+			i2c_put_adapter(io.adap);
+	}
+	mutex_unlock(&spec->mikey_lock);
 }
 
 static void cs_automute(struct hda_codec *codec)
@@ -1379,6 +1516,8 @@ static void cs420x_fixup_mba42_hsmic(struct hda_codec *codec,
 		spec->mba42_hsmic = true;
 		spec->codec = codec;
 		INIT_DELAYED_WORK(&spec->mikey_work, cs420x_mba42_mikey_work);
+		INIT_WORK(&spec->mikey_btn_work, cs420x_mba42_btn_work);
+		mutex_init(&spec->mikey_lock);
 		if (ACPI_FAILURE(acpi_get_handle(NULL, MBA42_MIKEY_PATH,
 						 &spec->mikey_handle)))
 			spec->mikey_handle = NULL;
@@ -1399,6 +1538,12 @@ static void cs420x_fixup_mba42_hsmic(struct hda_codec *codec,
 		if (snd_hda_ctl_add(codec, 0,
 				    snd_ctl_new1(&cs420x_mba42_src_ctl, codec)))
 			codec_warn(codec, "cannot add the input source control\n");
+		/* the button keys belong to the headphone jack input */
+		hp_pin = spec->gen.autocfg.hp_pins[0];
+		if (!hp_pin || snd_hda_jack_bind_keymap(codec, CS420X_VENDOR_NID,
+							cs420x_mba42_btn_keymap,
+							hp_pin))
+			codec_warn(codec, "cannot report the headset buttons\n");
 		return;
 	}
 	if (action != HDA_FIXUP_ACT_PROBE)
@@ -1821,6 +1966,10 @@ static void cs_remove(struct hda_codec *codec)
 	if (spec->mba42_hsmic) {
 		disable_delayed_work_sync(&spec->mikey_work);
 		cs420x_mba42_mikey_stop(codec);
+		if (spec->mikey_gpe_installed)
+			acpi_remove_gpe_handler(NULL, spec->mikey_gpe,
+						cs420x_mba42_gpe_handler);
+		cancel_work_sync(&spec->mikey_btn_work);
 	}
 	snd_hda_gen_remove(codec);
 }
