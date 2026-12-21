@@ -691,15 +691,22 @@ static int mikey_acpi_h1en(struct cs_spec *spec, bool on)
 	return ACPI_SUCCESS(status) ? 0 : -EIO;
 }
 
+/* identification results */
+enum {
+	MIKEY_NONE,		/* no mic found: maybe a poor contact */
+	MIKEY_HEADPHONES,	/* clearly headphones without a mic */
+	MIKEY_MIC,		/* a headset mic */
+	MIKEY_REMOTE,		/* a headset mic and a remote */
+};
+
 /*
- * Identify the plugged headset. Returns 2 if it has a mic and a remote,
- * 1 if it has a mic only, 0 if not (the chip is then back in reset) or a
- * negative error.
+ * Identify the plugged headset. Returns one of the results above (with
+ * no mic, the chip is back in reset) or a negative error.
  */
 static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 {
 	struct hda_codec *codec = spec->codec;
-	int code, i, retry, err;
+	int code, i, retry, err, ret = MIKEY_NONE;
 	u8 id, ev, status;
 
 	/* start from reset */
@@ -754,7 +761,7 @@ static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 		codec_dbg(codec, "Mikey: remote, id 0x%x/0x%x, status 0x%x\n",
 			  cd_rd(io, 0x0a), cd_rd(io, 0x0b), status);
 		if (!io->err && (status & 0x02))
-			return 2;
+			return MIKEY_REMOTE;
 	} else {
 		status = cd_rd(io, 0x0c);
 		codec_dbg(codec, "Mikey: no remote, status 0x%x\n", status);
@@ -766,15 +773,22 @@ static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 			status = cd_rd(io, 0x0c);
 			codec_dbg(codec, "Mikey: mode 2, status 0x%x\n", status);
 			if (!io->err && (status & 0x02))
-				return 1;
+				return MIKEY_MIC;
 		}
+		/*
+		 * Plain headphones read "no remote" and both status bits
+		 * set; a headset with a poor contact read "no remote" with
+		 * both clear. Seen with one pair of each only.
+		 */
+		if (!io->err && (ev & 0x10) && (status & 0x03) == 0x03)
+			ret = MIKEY_HEADPHONES;
 	}
 off:
 	err = io->err;
 	io->err = 0;
 	mikey_detect_mode(io, 0);
 	spec->mikey_in_reset = !mikey_acpi_h1en(spec, false);
-	return err;
+	return err ? err : ret;
 }
 
 static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec);
@@ -1093,21 +1107,23 @@ static void cs420x_mba42_mikey_work(struct work_struct *work)
 		if (ret < 0)
 			codec_warn(codec, "Mikey: headset identification failed (%d)\n",
 				   ret);
-		spec->mikey_on = ret > 0;
+		spec->mikey_on = ret >= MIKEY_MIC;
 		if (spec->mikey_on)
-			mikey_btn_enable(spec, &io, ret == 2);
+			mikey_btn_enable(spec, &io, ret == MIKEY_REMOTE);
 		/*
 		 * The identification fails when it runs while the plug is
 		 * still moving or makes a poor contact: try again, as the
-		 * macOS driver does.
+		 * macOS driver does, unless these are plain headphones.
 		 */
-		if (!spec->mikey_on && ++spec->mikey_tries < 3) {
+		if (ret <= MIKEY_NONE && ++spec->mikey_tries < 3) {
 			codec_dbg(codec, "Mikey: no headset mic, retrying\n");
 			retry = true;
 		} else {
 			spec->mikey_tries = 0;
 			codec_info(codec, "headset mic %s\n",
-				   spec->mikey_on ? "found" : "not found");
+				   spec->mikey_on ? "found" :
+				   ret == MIKEY_HEADPHONES ?
+				   "not found (headphones)" : "not found");
 		}
 	} else if (!hp && spec->mikey_on) {
 		mikey_off(spec, &io);
