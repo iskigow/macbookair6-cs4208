@@ -5,7 +5,7 @@
 The driver now runs this sequence itself (pull request #40): install the
 development build with `scripts/install-dev.sh pr 40` and plug a headset. The
 script below is kept to reproduce the sequence by hand. Tested with room music,
-voice and the plug/unplug cycle; the headset buttons are still to be done.
+voice, the plug/unplug cycle and the headset buttons.
 
 ## The driver version
 
@@ -20,6 +20,10 @@ voice and the plug/unplug cycle; the headset buttons are still to be done.
   it as a "Headset Mic" instead: desktops ask at each plug whether a headset was
   plugged, and both inputs stay selectable. Which one should be the default is
   discussed in #42.
+- The headset buttons work: the CD3282 reports them in its register 0x0d and
+  through the H1 GPE of MKY0 (0x15), and the driver reports play/pause, volume
+  up and volume down on the headphone jack input, as on the MacBookAir6,x. Each
+  press is one key click; reporting holds is #43.
 - While the headset mic is selected, the driver sets the pin's boost to +30 dB,
   as macOS does (`Boost` 3 for both mics in its pin map for this Mac).
 - `sudo dmesg | grep -i "headset mic"` shows each identification; for details,
@@ -115,8 +119,8 @@ puts the chip back in reset; a reboot or power-off also does.
 
 ## Still to do
 
-- Headset buttons (play/pause, volume): reported by the CD3282 through the
-  `_L15` GPE (`H1IL`) and register 0x0D.
+- System sleep and resume with a headset plugged.
+- Plain (3-pole) headphones.
 - Maybe a less noisy mic bias: the hiss could come from the CD3282's regulator
   (LDO level 3); changing it would also affect the remote detection.
 - Decide how the Mikey chip access fits upstream (in the codec driver, or a
