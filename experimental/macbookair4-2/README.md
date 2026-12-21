@@ -4,9 +4,8 @@
 
 The driver now runs this sequence itself (pull request #40): install the
 development build with `scripts/install-dev.sh pr 40` and plug a headset. The
-script below is kept to reproduce the sequence by hand. Tested with room music
-and with the plug/unplug cycle; the voice and quality test and the headset
-buttons are still to be done.
+script below is kept to reproduce the sequence by hand. Tested with room music,
+voice and the plug/unplug cycle; the headset buttons are still to be done.
 
 ## The driver version
 
@@ -20,6 +19,8 @@ buttons are still to be done.
   it as a "Headset Mic" instead: desktops ask at each plug whether a headset was
   plugged, and both inputs stay selectable. Which one should be the default is
   discussed in #42.
+- While the headset mic is selected, the driver sets the pin's boost to +30 dB,
+  as macOS does (`Boost` 3 for both mics in its pin map for this Mac).
 - `sudo dmesg | grep -i "headset mic"` shows each identification; for details,
   `echo 'module snd_hda_codec_cs420x +p' | sudo tee /sys/kernel/debug/dynamic_debug/control`.
 
@@ -50,6 +51,45 @@ sequence in one process with macOS's delays (1/10/50/700 ms), keeping the HDA
 codec awake (as macOS only drives the chip while audio is powered), and
 starting with a reset cycle of the chip.
 
+## Headset mic level and hiss
+
+Measured with Apple EarPods and normal speech, at 100% input volume: speech at
+about -30 dBFS, peaks around -10 dBFS (no clipping), and a hiss about 22-27 dB
+below the speech. The hiss comes with the signal from the mic line: the
+speech-to-hiss ratio is the same at every boost and input volume, and the
+spectrum is broadband, with no tone to filter out. The input volume in the
+sound settings only scales speech and hiss together (it sets the ADC gain
+after the +30 dB boost); 70-100% gives a good speech level.
+
+macOS does not process the headset mic either: its layout applies noise
+reduction, equalisation and gain stages to the internal mic only. Call apps
+(Meet, Zoom, Discord...) suppress noise themselves. For a system-wide
+noise-suppressed input, PipeWire's echo-cancel module with WebRTC noise
+suppression lowered the hiss by about 16 dB in a test, with an audible
+filtering of the voice. To use it, create
+`~/.config/pipewire/pipewire.conf.d/60-noise-suppression.conf`:
+
+```
+context.modules = [
+  { name = libpipewire-module-echo-cancel
+    args = {
+      library.name = aec/libspa-aec-webrtc
+      aec.args = { webrtc.noise_suppression = true webrtc.high_pass_filter = true
+                   webrtc.gain_control = false }
+      source.props = { node.name = "noise_suppressed_source"
+                       node.description = "Noise-suppressed mic" }
+      sink.props = { node.name = "echo_cancel_sink" node.description = "Echo-cancel sink" }
+      capture.props = { node.passive = true }
+      playback.props = { node.passive = true }
+    }
+  }
+]
+```
+
+then run `systemctl --user restart pipewire` and pick "Noise-suppressed mic" as
+the input. Delete the file and restart PipeWire to undo it. EasyEffects with
+its RNNoise filter is an alternative that may sound more natural.
+
 ## Trying the script
 
 Only with the stock driver (not the development build), on a MacBookAir4,2, with a 4-pole headset plugged. This writes to devices on
@@ -75,11 +115,10 @@ puts the chip back in reset; a reboot or power-off also does.
 
 ## Still to do
 
-- Voice and quality test of the headset mic.
 - Headset buttons (play/pause, volume): reported by the CD3282 through the
   `_L15` GPE (`H1IL`) and register 0x0D.
-- Mic gain: the headset mic may need more preamplifier gain than the internal
-  mic.
+- Maybe a less noisy mic bias: the hiss could come from the CD3282's regulator
+  (LDO level 3); changing it would also affect the remote detection.
 - Decide how the Mikey chip access fits upstream (in the codec driver, or a
   separate driver for the MKY0 ACPI device).
 
