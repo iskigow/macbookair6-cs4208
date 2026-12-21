@@ -5,7 +5,9 @@
  * Copyright (c) 2009 Takashi Iwai <tiwai@suse.de>
  */
 
+#include <linux/acpi.h>
 #include <linux/delay.h>
+#include <linux/i2c.h>
 #include <linux/init.h>
 #include <linux/input.h>
 #include <linux/slab.h>
@@ -43,6 +45,17 @@ struct cs_spec {
 	unsigned int hsmic_waits; /* probes postponed for the buttons */
 	struct hda_codec *codec;
 
+	bool mba42_hsmic; /* MacBookAir4,2 headset mic (Mikey chip) */
+	bool mikey_on; /* the Mikey chip identified a headset */
+	bool mikey_in_reset; /* the Mikey chip is known to be in reset */
+	bool mikey_mic; /* ... with a mic */
+	bool mikey_want_hs; /* "Input Source" is the headset mic */
+	bool mikey_jack; /* "Headset Mic" jack state */
+	bool mikey_redo; /* resumed from system sleep: identify again */
+	unsigned int mikey_tries; /* failed identifications of this plug */
+	acpi_handle mikey_handle; /* ACPI device of the Mikey chip */
+	struct delayed_work mikey_work;
+
 	hda_nid_t vendor_nid;
 
 	/* for MBP SPDIF control */
@@ -60,6 +73,7 @@ enum {
 	CS420X_MBP101,
 	CS420X_MBP81,
 	CS420X_MBA42,
+	CS420X_MBA42_HSMIC,
 	CS420X_AUTO,
 	/* aliases */
 	CS420X_IMAC27_122 = CS420X_GPIO_23,
@@ -531,6 +545,450 @@ static void cs4208_mba6_hp_resume_hold(struct hda_codec *codec)
 			 msecs_to_jiffies(200));
 }
 
+/*
+ * MacBookAir4,2 headset mic
+ *
+ * The headset mic reaches pin 0x0d together with the internal mic.
+ * Bits 12:11 of coefficient IDX_ADC_CFG select what ADC 0x06 records:
+ * 01 is the headset mic on both channels, 10 the internal mic on both
+ * channels, and 00 (the generic value) the headset mic on the left
+ * channel and the internal mic on the right one.
+ *
+ * The mic bias comes from an Apple "Mikey" chip, a TI CD3282 at address
+ * 0x39 of the PCH SMBus, behind a TI TS3A8235 jack switch at 0x3b. The
+ * ACPI device MKY0 holds it in reset through its H1EN method. When the
+ * HP jack is plugged, run the headset identification sequence of the
+ * macOS driver on these chips and select the headset mic if one is found.
+ * The chip does not identify the headset when the delays of the sequence
+ * are stretched, so it runs with fsleep() and nothing else in between.
+ *
+ * Never write TS3A8235 register 3 (status) or register 2 with bits 2:0
+ * cleared: headphone playback is distorted in that switch state.
+ */
+#define MBA42_MIKEY_PATH	"\\_SB.PCI0.SBUS.BUS0.MKY0"
+#define MBA42_CD3282		0x39
+#define MBA42_TS3A8235		0x3b
+#define MBA42_ADC_SEL_MASK	GENMASK(12, 11)
+#define MBA42_ADC_SEL_HEADSET	BIT(11)
+#define MBA42_ADC_SEL_INTERNAL	BIT(12)
+
+struct mikey_io {
+	struct i2c_adapter *adap;
+	int err; /* first error; once set, nothing more is written */
+};
+
+static u8 mikey_rd(struct mikey_io *io, u16 addr, u8 reg)
+{
+	union i2c_smbus_data data;
+	int i, err = 0;
+
+	if (io->err)
+		return 0;
+	for (i = 0; i < 2; i++) {
+		fsleep(1000); /* as the macOS driver does before each read */
+		err = i2c_smbus_xfer(io->adap, addr, 0, I2C_SMBUS_READ, reg,
+				     I2C_SMBUS_BYTE_DATA, &data);
+		if (!err)
+			return data.byte;
+	}
+	io->err = err;
+	return 0;
+}
+
+static void mikey_wr(struct mikey_io *io, u16 addr, u8 reg, u8 val)
+{
+	union i2c_smbus_data data = { .byte = val };
+
+	if (io->err)
+		return;
+	io->err = i2c_smbus_xfer(io->adap, addr, 0, I2C_SMBUS_WRITE, reg,
+				 I2C_SMBUS_BYTE_DATA, &data);
+}
+
+#define cd_rd(io, reg)		mikey_rd(io, MBA42_CD3282, reg)
+#define cd_wr(io, reg, v)	mikey_wr(io, MBA42_CD3282, reg, v)
+#define ts_rd(io, reg)		mikey_rd(io, MBA42_TS3A8235, reg)
+#define ts_wr(io, reg, v)	mikey_wr(io, MBA42_TS3A8235, reg, v)
+
+/* mic bias regulator: level 1 (idle) or 3 (mic probe) */
+static void mikey_set_ldo(struct mikey_io *io, u8 level)
+{
+	cd_wr(io, 0, (cd_rd(io, 0) & 0xf8) | 0x04);
+	fsleep(1000);
+	cd_wr(io, 2, cd_rd(io, 2) & 0xfe);
+	cd_wr(io, 0, (cd_rd(io, 0) & 0xf8) | 0x04 | level);
+	fsleep(10000);
+}
+
+/* jack switch position (never 0: see above) */
+static void mikey_ts_switch(struct mikey_io *io, int pos)
+{
+	static const u8 sw[] = { 0x02, 0x03, 0x06 };
+
+	ts_wr(io, 2, (ts_rd(io, 2) & 0xf8) | sw[pos] | 0x48);
+	fsleep(10000);
+}
+
+static void mikey_ts_ramp(struct mikey_io *io, bool on)
+{
+	u8 v = ts_rd(io, 2);
+
+	ts_wr(io, 2, on ? v | 0x40 : v & 0xbf);
+}
+
+/* is there a mic with the jack switch in position @pos? */
+static bool mikey_mic_probe(struct mikey_io *io, int pos)
+{
+	u8 status;
+
+	mikey_set_ldo(io, 1);
+	fsleep(50000);
+	mikey_ts_switch(io, pos);
+	mikey_ts_ramp(io, false);
+	cd_wr(io, 1, (cd_rd(io, 1) & 0xc0) | 0x17);
+	cd_wr(io, 0, (cd_rd(io, 0) & 0x87) | 0x10);
+	mikey_set_ldo(io, 3);
+	fsleep(50000);
+	status = cd_rd(io, 0x0c);
+	mikey_set_ldo(io, 1);
+	return !(status & 0x02);
+}
+
+/* 0: off, 2: headset with a mic, 3: headset with a mic and a remote */
+static u8 mikey_detect_mode(struct mikey_io *io, int mode)
+{
+	static const u8 r0[] = { 0x00, 0x52, 0xbe, 0xbf };
+	u8 bit7 = cd_rd(io, 0) & 0x80;
+	u8 r2, delay;
+
+	if (mode >= 2) {
+		cd_wr(io, 0, bit7 | 0x04);
+		fsleep(1000);
+	}
+	r2 = cd_rd(io, 2);
+	cd_wr(io, 2, mode == 2 ? r2 | 0x01 : r2 & 0xfe);
+	cd_wr(io, 0, bit7 | r0[mode]);
+	delay = 4 * (cd_rd(io, 5) & 0x1f);
+	fsleep((delay ? delay : 1) * 1000);
+	return cd_rd(io, 0x0b);
+}
+
+static int mikey_acpi_h1en(struct cs_spec *spec, bool on)
+{
+	acpi_status status;
+
+	status = acpi_execute_simple_method(spec->mikey_handle, "H1EN", on);
+	return ACPI_SUCCESS(status) ? 0 : -EIO;
+}
+
+/*
+ * Identify the plugged headset. Returns 1 if it has a mic, 0 if not
+ * (the chip is then back in reset) or a negative error.
+ */
+static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
+{
+	struct hda_codec *codec = spec->codec;
+	int code, i, retry, err;
+	u8 id, ev, status;
+
+	/* start from reset */
+	if (!spec->mikey_in_reset) {
+		if (mikey_acpi_h1en(spec, false))
+			return -EIO;
+		fsleep(100000);
+	}
+	spec->mikey_in_reset = false;
+	if (mikey_acpi_h1en(spec, true))
+		return -EIO;
+	fsleep(1000);
+	/* only the 3-register TS3A8235 of this machine has been tried */
+	id = ts_rd(io, 1);
+	if (io->err || id) {
+		codec_info(codec, "Mikey: jack switch id 0x%x unsupported\n", id);
+		goto off;
+	}
+	cd_rd(io, 0);
+	/* macOS waits 700 ms; 150 ms was enough in tests */
+	fsleep(300000);
+
+	/* plug orientation: which switch position finds the mic */
+	for (retry = 0, code = 3; code == 3 && retry < 2; retry++) {
+		code = mikey_mic_probe(io, 0) << 1;
+		fsleep(50000);
+		code |= mikey_mic_probe(io, 1);
+	}
+	mikey_ts_ramp(io, true);
+	mikey_set_ldo(io, 1);
+	fsleep(50000);
+	mikey_ts_switch(io, code == 1 ? 1 : 0);
+
+	codec_dbg(codec, "Mikey: orientation %d\n", code);
+	cd_rd(io, 0x0d);
+	cd_rd(io, 0x0e);
+	cd_wr(io, 4, (cd_rd(io, 4) & 0xc0) | 0x22);
+	cd_wr(io, 2, (cd_rd(io, 2) & 0x87) | 0x48);
+	cd_wr(io, 1, (cd_rd(io, 1) & 0xc0) | 0x34);
+	mikey_detect_mode(io, 3);
+	for (i = 0, ev = 0; i < 5 && !io->err; i++) {
+		ev = cd_rd(io, 0x0e);
+		if (ev & 0x18)
+			break;
+		fsleep(60000);
+	}
+	codec_dbg(codec, "Mikey: mode 3, event 0x%x after %d polls, id 0x%x/0x%x\n",
+		  ev, i, cd_rd(io, 0x0a), cd_rd(io, 0x0b));
+	if (ev & 0x08) {
+		fsleep(5000);
+		status = cd_rd(io, 0x0c);
+		codec_dbg(codec, "Mikey: remote, id 0x%x/0x%x, status 0x%x\n",
+			  cd_rd(io, 0x0a), cd_rd(io, 0x0b), status);
+		if (!io->err && (status & 0x02))
+			return 1;
+	} else {
+		status = cd_rd(io, 0x0c);
+		codec_dbg(codec, "Mikey: no remote, status 0x%x\n", status);
+		if (!io->err && (status & 0x03) == 0x02) {
+			mikey_detect_mode(io, 0);
+			fsleep(200000);
+			mikey_detect_mode(io, 2);
+			fsleep(5000);
+			status = cd_rd(io, 0x0c);
+			codec_dbg(codec, "Mikey: mode 2, status 0x%x\n", status);
+			if (!io->err && (status & 0x02))
+				return 1;
+		}
+	}
+off:
+	err = io->err;
+	io->err = 0;
+	mikey_detect_mode(io, 0);
+	spec->mikey_in_reset = !mikey_acpi_h1en(spec, false);
+	return err;
+}
+
+static void mikey_off(struct cs_spec *spec, struct mikey_io *io)
+{
+	if (io->adap)
+		mikey_detect_mode(io, 0);
+	spec->mikey_in_reset = !mikey_acpi_h1en(spec, false);
+	spec->mikey_on = false;
+}
+
+static int mikey_find_adapter(struct device *dev, void *data)
+{
+	struct i2c_adapter *adap = i2c_verify_adapter(dev);
+	acpi_handle *sbus = data;
+
+	if (!adap || !adap->dev.parent ||
+	    ACPI_HANDLE(adap->dev.parent) != *sbus)
+		return 0;
+	return adap->nr + 1;
+}
+
+/* the SMBus adapter the MKY0 device sits on (\_SB.PCI0.SBUS) */
+static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec)
+{
+	acpi_handle bus0, sbus;
+	int nr;
+
+	if (ACPI_FAILURE(acpi_get_parent(spec->mikey_handle, &bus0)) ||
+	    ACPI_FAILURE(acpi_get_parent(bus0, &sbus)))
+		return NULL;
+	nr = i2c_for_each_dev(&sbus, mikey_find_adapter);
+	return nr > 0 ? i2c_get_adapter(nr - 1) : NULL;
+}
+
+/*
+ * Report the headset mic through a jack on the vendor widget, which has
+ * no presence sense of its own, name pin 0x0d "Internal Mic", and let
+ * userspace pick the input with the "Input Source" control.
+ *
+ * As a "Headset Mic" jack (headset_jack=1), userspace offers both inputs
+ * while a headset is plugged, and desktops ask at each plug whether it is
+ * a headset. As a "Mic" jack (headset_jack=0), the internal mic becomes
+ * unavailable while the headset mic is there, as on machines with a
+ * separate mic jack, and the inputs switch without asking.
+ *
+ * The jack goes on as soon as the HP jack is plugged and off if no
+ * headset mic is found: when desktops ask, the headset mic input must
+ * already exist, or their answer is overridden once it appears.
+ */
+static bool headset_jack;
+module_param(headset_jack, bool, 0444);
+MODULE_PARM_DESC(headset_jack,
+		 "MacBookAir4,2: report the headset mic as a headset (desktops ask at each plug, both inputs selectable) or, if off, as a mic (inputs switch automatically)");
+
+static void cs420x_mba42_jack_apply(struct hda_codec *codec)
+{
+	struct cs_spec *spec = codec->spec;
+	struct hda_jack_tbl *jack;
+
+	jack = snd_hda_jack_tbl_get(codec, CS420X_VENDOR_NID);
+	if (!jack)
+		return;
+	jack->pin_sense = spec->mikey_jack ? AC_PINSENSE_PRESENCE : 0;
+	jack->jack_dirty = 0;
+}
+
+static void cs420x_mba42_select_mic(struct hda_codec *codec)
+{
+	struct cs_spec *spec = codec->spec;
+	unsigned int coef;
+
+	coef = cs_vendor_coef_get(codec, IDX_ADC_CFG) & ~MBA42_ADC_SEL_MASK;
+	if (spec->mikey_mic && spec->mikey_want_hs)
+		coef |= MBA42_ADC_SEL_HEADSET;
+	else
+		coef |= MBA42_ADC_SEL_INTERNAL;
+	cs_vendor_coef_set(codec, IDX_ADC_CFG, coef);
+}
+
+/* named as the jack, so that userspace pairs them */
+static const char * const cs420x_mba42_sources[2][2] = {
+	{ "Internal Mic", "Mic" },
+	{ "Internal Mic", "Headset Mic" },
+};
+
+static int cs420x_mba42_src_info(struct snd_kcontrol *kcontrol,
+				 struct snd_ctl_elem_info *uinfo)
+{
+	return snd_ctl_enum_info(uinfo, 1, 2,
+				 cs420x_mba42_sources[headset_jack]);
+}
+
+static int cs420x_mba42_src_get(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
+	struct cs_spec *spec = codec->spec;
+
+	ucontrol->value.enumerated.item[0] = spec->mikey_want_hs;
+	return 0;
+}
+
+static int cs420x_mba42_src_put(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
+	struct cs_spec *spec = codec->spec;
+	unsigned int item = ucontrol->value.enumerated.item[0];
+
+	if (item > 1)
+		return -EINVAL;
+	if (item == spec->mikey_want_hs)
+		return 0;
+	spec->mikey_want_hs = item;
+	snd_hda_power_up(codec);
+	cs420x_mba42_select_mic(codec);
+	snd_hda_power_down(codec);
+	return 1;
+}
+
+static const struct snd_kcontrol_new cs420x_mba42_src_ctl = {
+	.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+	.name = "Input Source",
+	.info = cs420x_mba42_src_info,
+	.get = cs420x_mba42_src_get,
+	.put = cs420x_mba42_src_put,
+};
+
+static void cs420x_mba42_mikey_work(struct work_struct *work)
+{
+	struct cs_spec *spec = container_of(to_delayed_work(work),
+					    struct cs_spec, mikey_work);
+	struct hda_codec *codec = spec->codec;
+	hda_nid_t hp_pin = spec->gen.autocfg.hp_pins[0];
+	struct mikey_io io = { };
+	bool hp, retry = false;
+	int ret;
+
+	snd_hda_power_up(codec);
+	hp = snd_hda_jack_detect(codec, hp_pin);
+	snd_hda_power_down(codec);
+
+	io.adap = mikey_get_adapter(spec);
+	if (!io.adap) {
+		/* i2c-i801 not loaded yet: try again later */
+		retry = hp;
+		if (!hp && spec->mikey_on)
+			mikey_off(spec, &io);
+		goto update;
+	}
+	if (spec->mikey_redo) {
+		spec->mikey_redo = false;
+		spec->mikey_on = false;
+	}
+	/* still identified? (the chip may have been reset meanwhile) */
+	if (hp && spec->mikey_on && !(cd_rd(&io, 0x0b) & 0x03)) {
+		io.err = 0;
+		spec->mikey_on = false;
+	}
+	if (hp && !spec->mikey_on) {
+		ret = mikey_identify(spec, &io);
+		if (ret < 0)
+			codec_warn(codec, "Mikey: headset identification failed (%d)\n",
+				   ret);
+		spec->mikey_on = ret > 0;
+		/*
+		 * The identification fails when it runs while the plug is
+		 * still moving or makes a poor contact: try again, as the
+		 * macOS driver does.
+		 */
+		if (!spec->mikey_on && ++spec->mikey_tries < 3) {
+			codec_dbg(codec, "Mikey: no headset mic, retrying\n");
+			retry = true;
+		} else {
+			spec->mikey_tries = 0;
+			codec_info(codec, "headset mic %s\n",
+				   spec->mikey_on ? "found" : "not found");
+		}
+	} else if (!hp && spec->mikey_on) {
+		mikey_off(spec, &io);
+		codec_dbg(codec, "headset unplugged\n");
+	}
+	i2c_put_adapter(io.adap);
+update:
+	if (!hp)
+		spec->mikey_tries = 0;
+	if (retry)
+		mod_delayed_work(system_wq, &spec->mikey_work,
+				 msecs_to_jiffies(hp && io.adap ? 300 : 2000));
+	snd_hda_power_up(codec);
+	spec->mikey_mic = hp && spec->mikey_on;
+	/* the jack went on at the plug: off once no mic was found */
+	spec->mikey_jack = spec->mikey_mic || (hp && retry);
+	cs420x_mba42_select_mic(codec);
+	cs420x_mba42_jack_apply(codec);
+	snd_hda_jack_report_sync(codec);
+	snd_hda_power_down(codec);
+}
+
+static void cs420x_mba42_hp_jack_cb(struct hda_codec *codec,
+				    struct hda_jack_callback *cb)
+{
+	struct cs_spec *spec = codec->spec;
+
+	/* reported by the jack sync that follows this callback */
+	spec->mikey_jack = snd_hda_jack_detect(codec,
+					       spec->gen.autocfg.hp_pins[0]);
+	cs420x_mba42_jack_apply(codec);
+
+	mod_delayed_work(system_wq, &spec->mikey_work, msecs_to_jiffies(300));
+}
+
+static void cs420x_mba42_mikey_stop(struct hda_codec *codec)
+{
+	struct cs_spec *spec = codec->spec;
+	struct mikey_io io = { };
+
+	if (!spec->mikey_on)
+		return;
+	io.adap = mikey_get_adapter(spec);
+	mikey_off(spec, &io);
+	if (io.adap)
+		i2c_put_adapter(io.adap);
+}
+
 static void cs_automute(struct hda_codec *codec)
 {
 	struct cs_spec *spec = codec->spec;
@@ -672,6 +1130,14 @@ static int cs_init(struct hda_codec *codec)
 		/* init_verb sequence for C0/C1/C2 errata*/
 		snd_hda_sequence_write(codec, cs_errata_init_verbs);
 		snd_hda_sequence_write(codec, cs_coef_init_verbs);
+		if (spec->mba42_hsmic) {
+			/* cs_coef_init_verbs reset the input selection */
+			cs420x_mba42_select_mic(codec);
+			cs420x_mba42_jack_apply(codec);
+			if (spec->mikey_redo)
+				mod_delayed_work(system_wq, &spec->mikey_work,
+						 msecs_to_jiffies(500));
+		}
 	} else if (spec->vendor_nid == CS4208_VENDOR_NID) {
 		snd_hda_sequence_write(codec, cs4208_coef_init_verbs);
 		/* enable the headset mic path of the combo jack */
@@ -876,6 +1342,51 @@ static const struct hda_pintbl mba6_pincfgs[] = {
 	{} /* terminator */
 };
 
+/*
+ * MacBookAir4,2: headset mic, see cs420x_mba42_mikey_work(). Without the
+ * MKY0 ACPI device only the internal mic is selected.
+ */
+static void cs420x_fixup_mba42_hsmic(struct hda_codec *codec,
+				     const struct hda_fixup *fix, int action)
+{
+	struct cs_spec *spec = codec->spec;
+	hda_nid_t hp_pin;
+
+	if (action == HDA_FIXUP_ACT_PRE_PROBE) {
+		spec->mba42_hsmic = true;
+		spec->codec = codec;
+		INIT_DELAYED_WORK(&spec->mikey_work, cs420x_mba42_mikey_work);
+		if (ACPI_FAILURE(acpi_get_handle(NULL, MBA42_MIKEY_PATH,
+						 &spec->mikey_handle)))
+			spec->mikey_handle = NULL;
+		/* the first cs_init() identifies a plugged headset */
+		spec->mikey_redo = !!spec->mikey_handle;
+		spec->mikey_want_hs = true; /* until userspace picks one */
+		if (spec->mikey_handle)
+			codec->force_pin_prefix = 1; /* "Internal Mic" */
+		return;
+	}
+	if (!spec->mikey_handle)
+		return;
+	if (action == HDA_FIXUP_ACT_BUILD) {
+		snd_hda_jack_add_kctl(codec, CS420X_VENDOR_NID,
+				      cs420x_mba42_sources[headset_jack][1],
+				      false, SND_JACK_MICROPHONE, NULL);
+		cs420x_mba42_jack_apply(codec);
+		if (snd_hda_ctl_add(codec, 0,
+				    snd_ctl_new1(&cs420x_mba42_src_ctl, codec)))
+			codec_warn(codec, "cannot add the input source control\n");
+		return;
+	}
+	if (action != HDA_FIXUP_ACT_PROBE)
+		return;
+	hp_pin = spec->gen.autocfg.hp_pins[0];
+	if (!hp_pin)
+		return;
+	snd_hda_jack_detect_enable_callback(codec, hp_pin,
+					    cs420x_mba42_hp_jack_cb);
+}
+
 static void cs420x_fixup_gpio_13(struct hda_codec *codec,
 				 const struct hda_fixup *fix, int action)
 {
@@ -949,6 +1460,12 @@ static const struct hda_fixup cs420x_fixups[] = {
 	[CS420X_MBA42] = {
 		.type = HDA_FIXUP_PINS,
 		.v.pins = mba42_pincfgs,
+		.chained = true,
+		.chain_id = CS420X_MBA42_HSMIC,
+	},
+	[CS420X_MBA42_HSMIC] = {
+		.type = HDA_FIXUP_FUNC,
+		.v.func = cs420x_fixup_mba42_hsmic,
 		.chained = true,
 		.chain_id = CS420X_GPIO_13,
 	},
@@ -1278,6 +1795,10 @@ static void cs_remove(struct hda_codec *codec)
 		cs4208_mba6_btn_disable(codec);
 		snd_hda_power_down(codec);
 	}
+	if (spec->mba42_hsmic) {
+		disable_delayed_work_sync(&spec->mikey_work);
+		cs420x_mba42_mikey_stop(codec);
+	}
 	snd_hda_gen_remove(codec);
 }
 
@@ -1297,6 +1818,16 @@ static int cs_suspend(struct hda_codec *codec)
 			cancel_delayed_work(&spec->hsmic_work);
 		else
 			cancel_delayed_work_sync(&spec->hsmic_work);
+	}
+	/*
+	 * Runtime suspend of the codec does not affect the Mikey chip; on
+	 * system sleep put it in reset and identify the headset again on
+	 * resume, as the macOS driver does.
+	 */
+	if (spec->mba42_hsmic && !pm_runtime_enabled(hda_codec_dev(codec))) {
+		cancel_delayed_work_sync(&spec->mikey_work);
+		cs420x_mba42_mikey_stop(codec);
+		spec->mikey_redo = true;
 	}
 	return 0;
 }
