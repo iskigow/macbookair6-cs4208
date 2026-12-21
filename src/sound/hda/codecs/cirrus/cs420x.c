@@ -967,9 +967,12 @@ static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec)
  * unavailable while the headset mic is there, as on machines with a
  * separate mic jack, and the inputs switch without asking.
  *
- * The jack goes on as soon as the HP jack is plugged and off if no
- * headset mic is found: when desktops ask, the headset mic input must
- * already exist, or their answer is overridden once it appears.
+ * As a "Headset Mic" jack, it goes on as soon as the HP jack is plugged
+ * and off if no headset mic is found: when desktops ask, the headset mic
+ * input must already exist, or their answer is overridden once it
+ * appears. As a "Mic" jack, it only goes on once the headset mic is
+ * found, so that plain headphones do not make the inputs switch back and
+ * forth.
  */
 static bool headset_jack;
 module_param(headset_jack, bool, 0444);
@@ -1139,8 +1142,8 @@ unlock:
 				 msecs_to_jiffies(hp && io.adap ? 300 : 2000));
 	snd_hda_power_up(codec);
 	spec->mikey_mic = hp && spec->mikey_on;
-	/* the jack went on at the plug: off once no mic was found */
-	spec->mikey_jack = spec->mikey_mic || (hp && retry);
+	/* with headset_jack, on from the plug until no mic was found */
+	spec->mikey_jack = spec->mikey_mic || (headset_jack && hp && retry);
 	cs420x_mba42_select_mic(codec);
 	cs420x_mba42_jack_apply(codec);
 	snd_hda_jack_report_sync(codec);
@@ -1151,11 +1154,13 @@ static void cs420x_mba42_hp_jack_cb(struct hda_codec *codec,
 				    struct hda_jack_callback *cb)
 {
 	struct cs_spec *spec = codec->spec;
+	bool hp = snd_hda_jack_detect(codec, spec->gen.autocfg.hp_pins[0]);
 
 	/* reported by the jack sync that follows this callback */
-	spec->mikey_jack = snd_hda_jack_detect(codec,
-					       spec->gen.autocfg.hp_pins[0]);
-	cs420x_mba42_jack_apply(codec);
+	if (headset_jack || !hp) {
+		spec->mikey_jack = hp;
+		cs420x_mba42_jack_apply(codec);
+	}
 
 	mod_delayed_work(system_wq, &spec->mikey_work, msecs_to_jiffies(300));
 }
