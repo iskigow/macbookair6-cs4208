@@ -12,6 +12,11 @@
 # Extra private patterns (names, e-mail addresses, host names) go in the
 # untracked file .git/check-publish-patterns, one extended regex per line,
 # so they are never published themselves.
+#
+# Commits that are already public and cannot be changed without rewriting
+# main go in the untracked file .git/check-publish-known-commits (one full
+# hash per line, # comments allowed): their author and committer are not
+# checked. Their contents and messages still are.
 set -u
 root=${1:-.}
 cd "$root" || exit 2
@@ -77,7 +82,14 @@ if [ $in_git -eq 1 ] && git rev-parse -q --verify HEAD >/dev/null; then
 	[ $rc -gt 1 ] && { echo "check-publish: git grep failed" >&2; exit 2; }
 	[ $rc -eq 0 ] && { printf 'history: %s\n' "$out" | head -50; hits=1; }
 	check "history name" -iE -e "$names" -f "$tmp/all" < <(git log --all --name-only --format= | sort -u)
-	check "git identity" -iE -f "$tmp/all" < <(git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u)
+	known=$(git rev-parse --git-path check-publish-known-commits)
+	if [ -f "$known" ]; then
+		grep -oE '^[0-9a-f]{40}' "$known" > "$tmp/known" || : > "$tmp/known"
+	else
+		: > "$tmp/known"
+	fi
+	check "git identity" -iE -f "$tmp/all" < <(git log --all --format='%H %an <%ae>%n%H %cn <%ce>' |
+		grep -vFf "$tmp/known" -e '#no-known-commit#' | cut -d' ' -f2- | sort -u)
 	check "git message" -iE -f "$tmp/all" < <(git log --all --format='%h %B')
 	check "tag" -iE -f "$tmp/all" < <(git for-each-ref refs/tags \
 		--format='%(refname:short) %(taggername) %(taggeremail)%0a%(contents)')

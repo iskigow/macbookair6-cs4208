@@ -83,4 +83,17 @@ git -C "$n" -c user.name=X -c user.email=x@example.org commit -qm one
 git -C "$n" -c user.name=X -c user.email=me@gmail.com tag -a v1 -m v1
 expect "$n" 1 "private e-mail of an annotated tag's tagger flagged"
 
+
+kn="$work/known"; mkdir "$kn"; git -C "$kn" init -q; echo ok > "$kn/a.txt"; git -C "$kn" add a.txt
+git -C "$kn" -c user.name="Jane Secretname" -c user.email=j@example.org commit -qm one
+echo 'secretname' > "$kn/.git/check-publish-patterns"
+expect "$kn" 1 "listed private name in an author flagged"
+git -C "$kn" rev-parse HEAD > "$kn/.git/check-publish-known-commits"
+expect "$kn" 0 "author of a known (already published) commit not checked"
+git -C "$kn" -c user.name="Jane Secretname" -c user.email=j@example.org commit -q --allow-empty -m two
+expect "$kn" 1 "author of a new commit still checked"
+git -C "$kn" reset -q --hard HEAD~1
+git -C "$kn" -c user.name=X -c user.email=x@example.org commit -q --allow-empty -m 'secretname in message'
+expect "$kn" 1 "message still checked even with known commits"
+
 exit $fail

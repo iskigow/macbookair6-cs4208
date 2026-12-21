@@ -35,7 +35,11 @@ patch series, so it follows the kernel's development process.
   the current `main` is merged by fast-forward; otherwise it is merged
   with a merge commit. Either way your signed commits land unchanged,
   with your own signature, and you are not asked to rebase.
-  `git log --first-parent main` lists the merged pull requests.
+  `git log --first-parent main` lists the merged pull requests. The
+  maintainer creates merge commits locally and signs them
+  (`git merge --no-ff -S -s`), rather than with GitHub's merge button,
+  which authors them with the GitHub profile name instead of the
+  repository identity.
 - Before pushing, run the scripts in `tests/`. The pre-push hook
   (`ln -s ../../scripts/pre-push .git/hooks/pre-push`) runs
   `scripts/check-publish.sh` on every push.
