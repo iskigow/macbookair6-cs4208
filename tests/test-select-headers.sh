@@ -20,7 +20,11 @@ expect() { # <kernelrelease> <expected set | FAIL>
 
 expect 7.0.0-43-generic ubuntu-7.0
 expect 7.0.0-44-generic ubuntu-7.0
-expect 7.0.0-45-generic FAIL
+expect 7.0.0-45-generic ubuntu-7.0
+expect 7.0.0-46-generic ubuntu-7.0
+expect 7.0.0-47-generic FAIL
+expect 7.0.0-48-generic ubuntu-7.0
+expect 7.0.0-49-generic FAIL
 expect 7.0.0-44-lowlatency FAIL
 expect 6.18.0 FAIL
 expect 6.17.0-5-generic FAIL

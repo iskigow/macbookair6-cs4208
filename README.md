@@ -31,7 +31,7 @@ Headset buttons (play/pause, volume) do not work yet (see the issues).
 
 | Machine | Kernel | Arch | Result | Reports |
 |---|---|---|---|---|
-| MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic (full test protocol); 7.0.0-43-generic (same sources, module machine code verified) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
+| MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic and 7.0.0-48-generic (full test protocol); 7.0.0-43-generic (same sources, module machine code verified); 7.0.0-45/46-generic (same sources, not booted) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
 | MacBookAir6,2 | — | — | untested | help wanted: [#7](https://github.com/iskigow/macbookair6-cs4208/issues/7) |
 
 All test reports, open and closed, are listed under the
@@ -50,12 +50,13 @@ kernels change the layout of a structure this driver allocates). So that
 nobody ends up with corrupted memory or silent audio, DKMS only builds the
 module for kernels that were verified to match:
 
-- Ubuntu `7.0.0-43-generic`, `7.0.0-44-generic`.
+- Ubuntu `7.0.0-43-generic`, `7.0.0-44-generic`, `7.0.0-45-generic`,
+  `7.0.0-46-generic`, `7.0.0-48-generic` (Ubuntu released no 7.0.0-47).
 
 On any other kernel DKMS skips the build and the stock driver keeps
 working (without the headset mic). This includes routine kernel
 updates: after Ubuntu installs a newer kernel (for example
-7.0.0-45-generic), the headset mic stops working on that kernel until a
+7.0.0-49-generic), the headset mic stops working on that kernel until a
 release adds it. Check the
 [releases](https://github.com/iskigow/macbookair6-cs4208/releases) and
 [#8](https://github.com/iskigow/macbookair6-cs4208/issues/8), or keep
