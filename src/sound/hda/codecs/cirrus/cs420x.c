@@ -789,6 +789,11 @@ static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec);
  * volume down) and bit 4 its release. Register 8 masks the bits; like the
  * macOS driver, unmask the release of the centre button only while it is
  * pressed. Each press is reported as one key click.
+ *
+ * Pulling the plug out moves its contacts over the mic line, which the
+ * chip reports as a press of the centre button. Like the macOS driver,
+ * ignore the buttons while the jack-present line of the chip (P1IL)
+ * reads 0.
  */
 static const struct hda_jack_keymap cs420x_mba42_btn_keymap[] = {
 	{ SND_JACK_BTN_0, KEY_PLAYPAUSE },
@@ -813,12 +818,14 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 					    mikey_btn_work);
 	struct hda_codec *codec = spec->codec;
 	struct mikey_io io = { };
+	unsigned long long present = 1;
 	int btn = 0;
 	u8 ev;
 
 	mutex_lock(&spec->mikey_lock);
 	if (!spec->mikey_btn_on)
 		goto unlock;
+	acpi_evaluate_integer(spec->mikey_handle, "P1IL", NULL, &present);
 	io.adap = mikey_get_adapter(spec);
 	if (io.adap) {
 		cd_rd(&io, 0x0e);
@@ -839,7 +846,10 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 			codec_dbg(codec, "Mikey: button read failed (%d)\n",
 				  io.err);
 		else
-			codec_dbg(codec, "Mikey: button event 0x%x\n", ev);
+			codec_dbg(codec, "Mikey: button event 0x%x, plug %llu\n",
+				  ev, present);
+		if (!present)
+			btn = 0;
 		i2c_put_adapter(io.adap);
 	}
 	acpi_finish_gpe(NULL, spec->mikey_gpe);
