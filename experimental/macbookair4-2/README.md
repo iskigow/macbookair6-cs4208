@@ -1,8 +1,27 @@
 # MacBookAir4,2 headset mic — experimental prototype
 
-**Status: experimental, development only.** Not part of the DKMS package and not
-installed by it. Tested once, with room music as the sound source; the voice and
-quality test and the headset buttons are still to be done. See issue #39.
+**Status: experimental, development only.** See issue #39.
+
+The driver now runs this sequence itself (pull request #40): install the
+development build with `scripts/install-dev.sh pr 40` and plug a headset. The
+script below is kept to reproduce the sequence by hand. Tested with room music
+and with the plug/unplug cycle; the voice and quality test and the headset
+buttons are still to be done.
+
+## The driver version
+
+- When the headphone jack is plugged, the driver identifies the headset on the
+  Mikey chip (about 1 s, retried up to three times on a poor contact) and, if it
+  has a mic, records from it on both channels.
+- The internal mic is named "Internal Mic". The headset mic is reported on a
+  "Mic" jack, so PipeWire switches to it automatically and shows the internal mic
+  as unavailable while the headset is plugged.
+- `options snd_hda_codec_cs420x headset_jack=1` (in `/etc/modprobe.d/`) reports
+  it as a "Headset Mic" instead: desktops ask at each plug whether a headset was
+  plugged, and both inputs stay selectable. Which one should be the default is
+  discussed in #42.
+- `sudo dmesg | grep -i "headset mic"` shows each identification; for details,
+  `echo 'module snd_hda_codec_cs420x +p' | sudo tee /sys/kernel/debug/dynamic_debug/control`.
 
 ## What it does
 
@@ -31,9 +50,9 @@ sequence in one process with macOS's delays (1/10/50/700 ms), keeping the HDA
 codec awake (as macOS only drives the chip while audio is powered), and
 starting with a reset cycle of the chip.
 
-## Trying it
+## Trying the script
 
-Only on a MacBookAir4,2, with a 4-pole headset plugged. This writes to devices on
+Only with the stock driver (not the development build), on a MacBookAir4,2, with a 4-pole headset plugged. This writes to devices on
 the SMBus; the addresses and values are the ones macOS uses, but it is
 experimental.
 
@@ -59,9 +78,10 @@ puts the chip back in reset; a reboot or power-off also does.
 - Voice and quality test of the headset mic.
 - Headset buttons (play/pause, volume): reported by the CD3282 through the
   `_L15` GPE (`H1IL`) and register 0x0D.
-- Run the sequence automatically on plug and resume, and expose the headset mic
-  as its own input (a driver, or a service plus PipeWire/UCM configuration).
-- Then decide how this fits with the codec patch for upstream.
+- Mic gain: the headset mic may need more preamplifier gain than the internal
+  mic.
+- Decide how the Mikey chip access fits upstream (in the codec driver, or a
+  separate driver for the MKY0 ACPI device).
 
 This prototype was prepared with the assistance of Claude Code (Claude Opus 5.5),
 which studied the macOS driver behaviour and wrote the script; it was run and
