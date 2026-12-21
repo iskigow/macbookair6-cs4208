@@ -23,9 +23,10 @@ With the fix:
 - the headset mic of a 4-pole (CTIA) headset works;
 - plugging a headset selects its mic; plugging 3-pole headphones or
   unplugging switches back to the internal mic;
-- jack state stays stable across codec suspend/resume.
-
-Headset buttons (play/pause, volume) do not work yet (see the issues).
+- jack state stays stable across codec suspend/resume;
+- the headset buttons work: play/pause on any CTIA headset with a
+  button, and volume up/down on headsets that send them (tested with an
+  Apple headset), reported as media keys.
 
 ## Tested
 
