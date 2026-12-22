@@ -13,7 +13,8 @@ plugged.
 - When the headphone jack is plugged, the driver identifies the headset on the
   Mikey chip (about 1 s, retried up to three times) and, if it has a mic,
   records from it on both channels. With a poor contact of the jack every try
-  can fail: re-seat the plug. Plain (3-pole) headphones are not tested yet.
+  can fail: re-seat the plug. Plain (3-pole) headphones are recognised at the
+  first try (about 1.3 s) and keep the internal mic.
 - The internal mic is named "Internal Mic". The headset mic is reported on a
   "Mic" jack, so PipeWire switches to it automatically and shows the internal mic
   as unavailable while the headset is plugged.
@@ -120,7 +121,6 @@ puts the chip back in reset; a reboot or power-off also does.
 
 ## Still to do
 
-- Plain (3-pole) headphones.
 - Maybe a less noisy mic bias: the hiss could come from the CD3282's regulator
   (LDO level 3); changing it would also affect the remote detection.
 - Decide how the Mikey chip access fits upstream (in the codec driver, or a
