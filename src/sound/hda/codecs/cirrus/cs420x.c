@@ -2192,17 +2192,20 @@ static int cs_suspend(struct hda_codec *codec)
 	struct cs_spec *spec = codec->spec;
 
 	if (spec->mba6_hsmic) {
-		/* not _sync: the works take a power reference by themselves */
-		cancel_delayed_work(&spec->hp_verify_work);
 		/*
-		 * On system sleep runtime PM is disabled, so a running probe
-		 * cannot be waiting for this suspend: let it finish rather
-		 * than run its coefficient sequences across the sleep.
+		 * On runtime suspend, do not wait for the works: they take a
+		 * power reference by themselves. On system sleep runtime PM
+		 * is disabled, so they cannot be waiting for this suspend:
+		 * let them finish rather than run across the sleep, first
+		 * hp_verify_work, which can queue hsmic_work.
 		 */
-		if (pm_runtime_enabled(hda_codec_dev(codec)))
+		if (pm_runtime_enabled(hda_codec_dev(codec))) {
+			cancel_delayed_work(&spec->hp_verify_work);
 			cancel_delayed_work(&spec->hsmic_work);
-		else
+		} else {
+			cancel_delayed_work_sync(&spec->hp_verify_work);
 			cancel_delayed_work_sync(&spec->hsmic_work);
+		}
 	}
 	/*
 	 * Runtime suspend of the codec does not affect the Mikey chip; on
