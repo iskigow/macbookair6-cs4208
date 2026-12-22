@@ -706,7 +706,7 @@ enum {
 static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 {
 	struct hda_codec *codec = spec->codec;
-	int code, i, retry, err, ret = MIKEY_NONE;
+	int code, i, err, ret = MIKEY_NONE;
 	u8 id, ev, status;
 
 	/* start from reset */
@@ -729,11 +729,16 @@ static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 	/* macOS waits 700 ms; 150 ms was enough in tests */
 	fsleep(300000);
 
-	/* plug orientation: which switch position finds the mic */
-	for (retry = 0, code = 3; code == 3 && retry < 2; retry++) {
-		code = mikey_mic_probe(io, 0) << 1;
+	/*
+	 * Plug orientation: which switch position finds the mic. Position 1
+	 * swaps the ground and mic contacts, which is audible on the
+	 * headphones: the macOS driver probes both, but only probe it when
+	 * position 0 (CTIA, most headsets) finds no mic.
+	 */
+	code = mikey_mic_probe(io, 0) << 1;
+	if (!code) {
 		fsleep(50000);
-		code |= mikey_mic_probe(io, 1);
+		code = mikey_mic_probe(io, 1);
 	}
 	mikey_ts_ramp(io, true);
 	mikey_set_ldo(io, 1);
