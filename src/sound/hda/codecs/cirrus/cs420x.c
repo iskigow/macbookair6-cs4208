@@ -590,8 +590,9 @@ static void cs4208_mba6_hp_verify_work(struct work_struct *work)
 			cb->unsol_res = 0;
 			cb->func(codec, cb);
 		}
-		snd_hda_jack_report_sync(codec);
 	}
+	/* a button event may have reported the false state meanwhile */
+	snd_hda_jack_report_sync(codec);
 	snd_hda_power_down(codec);
 }
 
