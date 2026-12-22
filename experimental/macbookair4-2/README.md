@@ -71,15 +71,21 @@ spectrum is broadband, with no tone to filter out. The input volume in the
 sound settings only scales speech and hiss together (it sets the ADC gain
 after the +30 dB boost); 70-100% gives a good speech level.
 
-**The charger adds most of the noise.** With a non-Apple headset, a silent
-recording with the MagSafe charger connected had mains hum (60 Hz and 180 Hz)
-and a series of tones at 2-3.5 kHz, audible without any gain. On battery the
-noise was 5 dB lower overall, the 180 Hz hum 14 dB lower and the tones were gone,
-with only a faint 60 Hz hum left. The charger's ground reaches the mic through
-the ground shared by the 4-pole plug. With the EarPods on battery the
-speech-to-hiss ratio stayed about the same (23.5 dB: the broadband hiss is their
-own), but the hum and tones were gone and the recording sounded cleaner. Record
-on battery (or try a grounded, 3-pin charger) for the cleanest sound.
+**The charger adds most of the noise.** The headset mic is sensitive to the
+charger, through the ground shared by the 4-pole plug; changing the Mikey
+chip's mode or mic bias made no difference. Measured with a third-party
+MagSafe charger:
+- **Ungrounded (2-pin plug):** mains hum (60 Hz, 180 Hz) and a series of tones
+  at about 1.6-3.5 kHz from the charger's switching, audible without any gain.
+- **Grounded (3-pin extension cord, earthed outlet):** the hum is gone. With the
+  EarPods it was then as clean as on battery; with a non-Apple headset the
+  switching tones remained.
+- **On battery:** clean with both headsets. The EarPods keep their own faint
+  broadband hiss (about 23 dB below speech) either way.
+
+So use the 3-pin extension cord in an earthed outlet, or run on battery, for the
+cleanest sound. An original Apple charger was not tried; it probably filters the
+switching noise better than third-party ones.
 
 macOS does not process the headset mic either: its layout applies noise
 reduction, equalisation and gain stages to the internal mic only. Call apps
