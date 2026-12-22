@@ -776,11 +776,14 @@ static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 				return MIKEY_MIC;
 		}
 		/*
-		 * Plain headphones read "no remote" and both status bits
-		 * set; a headset with a poor contact read "no remote" with
-		 * both clear. Seen with one pair of each only.
+		 * Plain headphones found no mic in either plug orientation
+		 * and read event 0x90 (no remote, bit 6 clear) with both
+		 * status bits set. A headset with a poor contact read event
+		 * 0xd0 and found a mic in both orientations, sometimes also
+		 * with both status bits set. Seen with one pair of each only.
 		 */
-		if (!io->err && (ev & 0x10) && (status & 0x03) == 0x03)
+		if (!io->err && code == 0 && (ev & 0x50) == 0x10 &&
+		    (status & 0x03) == 0x03)
 			ret = MIKEY_HEADPHONES;
 	}
 off:
