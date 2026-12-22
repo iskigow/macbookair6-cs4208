@@ -42,9 +42,10 @@ struct cs_spec {
 	bool btn_enabled; /* headset button detection is on */
 	bool btn_held; /* play/pause pressed and not released yet */
 	unsigned long btn_last_event; /* jiffies of the last button event */
-	bool btn_replug; /* the plug was out since the last detection */
+	bool btn_replug; /* the plug was out since the last probe result */
 	unsigned long btn_settle; /* ignore the buttons until then (jiffies) */
 	unsigned int hsmic_waits; /* probes postponed for the buttons */
+	unsigned int hsmic_retries; /* probes repeated as no mic was found */
 	struct hda_codec *codec;
 
 	bool mba42_hsmic; /* MacBookAir4,2 headset mic (Mikey chip) */
@@ -176,6 +177,8 @@ static inline void cs_vendor_coef_set(struct hda_codec *codec, unsigned int idx,
  * pin 0x18 has to be on for the probe.
  */
 #define CS4208_HSMIC_PIN	0x18
+#define CS4208_HSMIC_RETRIES	3
+#define CS4208_HSMIC_RETRY_MS	700	/* below the 1 s autosuspend delay */
 
 static bool cs4208_mba6_hsmic_probe(struct hda_codec *codec)
 {
@@ -282,8 +285,9 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
  * again when a mic is found. A pressed button shorts the mic line and
  * the probe would take the headset for headphones, so the probe waits
  * while a button is held or was used in the last second (at most 30
- * seconds). Presses less than about 100 ms after a release also carry
- * bit 11 and are not reported.
+ * seconds). A button held while plugging in is not known yet, so "no
+ * mic" is only believed after a few probes. Presses less than about
+ * 100 ms after a release also carry bit 11 and are not reported.
  *
  * Vendor coefficient accesses (an index write followed by a data
  * access) are only made from cs_init(), from cs_remove() once the works
@@ -464,7 +468,7 @@ static void cs4208_mba6_hsmic_work(struct work_struct *work)
 	struct hda_codec *codec = spec->codec;
 	hda_nid_t hp_pin = spec->gen.autocfg.hp_pins[0];
 	bool present = false;
-	bool new_plug;
+	bool replug, hp;
 
 	/* a pressed button shorts the mic line: probe once it is idle */
 	if (spec->hsmic_waits < 100 && cs4208_mba6_btn_busy(codec)) {
@@ -479,23 +483,38 @@ static void cs4208_mba6_hsmic_work(struct work_struct *work)
 	snd_hda_power_up(codec);
 	cs4208_mba6_btn_disable(codec);
 	/* act on the settled HP state, not on the one that scheduled us */
-	if (hp_pin && snd_hda_jack_detect(codec, hp_pin)) {
+	/* taken before the HP state is read, so that no unplug is missed */
+	replug = xchg(&spec->btn_replug, false);
+	hp = hp_pin && snd_hda_jack_detect(codec, hp_pin);
+	if (hp) {
 		snd_hda_codec_write(codec, CS4208_HSMIC_PIN, 0,
 				    AC_VERB_SET_POWER_STATE, AC_PWRST_D0);
 		msleep(20);
 		present = cs4208_mba6_hsmic_probe(codec);
 	}
-	new_plug = !spec->hsmic_present || READ_ONCE(spec->btn_replug);
+	if (hp && !present && (spec->hsmic_present || replug) &&
+	    spec->hsmic_retries < CS4208_HSMIC_RETRIES) {
+		/* keep the last state until this is certain */
+		spec->hsmic_retries++;
+		codec_dbg(codec, "headset mic not found, retrying\n");
+		if (replug)
+			WRITE_ONCE(spec->btn_replug, true);
+		/* not mod_: an HP jack event may have queued it sooner */
+		queue_delayed_work(system_wq, &spec->hsmic_work,
+				   msecs_to_jiffies(CS4208_HSMIC_RETRY_MS));
+		goto out;
+	}
+	if (!hp && replug)
+		WRITE_ONCE(spec->btn_replug, true);
+	replug |= !spec->hsmic_present;
 	if (present != spec->hsmic_present) {
 		codec_dbg(codec, "headset mic %s\n",
 			  present ? "present" : "absent");
 		cs4208_mba6_hsmic_set(codec, present);
 	}
-	if (present) {
-		if (new_plug)
-			WRITE_ONCE(spec->btn_replug, false);
-		cs4208_mba6_btn_enable(codec, new_plug);
-	}
+	if (present)
+		cs4208_mba6_btn_enable(codec, replug);
+out:
 	snd_hda_power_down(codec);
 }
 
@@ -511,6 +530,7 @@ static void cs4208_mba6_hsmic_update(struct hda_codec *codec)
 	if (hp == spec->hsmic_hp_last)
 		return;
 	spec->hsmic_hp_last = hp;
+	spec->hsmic_retries = 0;
 	/*
 	 * Debounce: when the codec resumes, the HP pin sense reads
 	 * "unplugged" for about 50-100 ms. Re-check once the state has
@@ -1961,6 +1981,7 @@ static void cs4208_fixup_mba6_hsmic(struct hda_codec *codec,
 	spec->mba6_hsmic = true;
 	spec->codec = codec;
 	spec->hsmic_hp_last = -1;
+	spec->btn_replug = true;
 	spec->btn_settle = jiffies;
 	INIT_DELAYED_WORK(&spec->hsmic_work, cs4208_mba6_hsmic_work);
 	spec->hp_cached = -1;
