@@ -37,7 +37,7 @@ patch series, so it follows the kernel's development process.
   with your own signature, and you are not asked to rebase.
   `git log --first-parent main` lists the merged pull requests. The
   maintainer creates merge commits locally and signs them
-  (`git merge --no-ff -S -s`), rather than with GitHub's merge button,
+  (`git merge --no-ff -S --signoff`), rather than with GitHub's merge button,
   which authors them with the GitHub profile name instead of the
   repository identity.
 - Before pushing, run the scripts in `tests/`. The pre-push hook
