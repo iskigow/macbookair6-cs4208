@@ -671,7 +671,7 @@ static bool mikey_mic_probe(struct mikey_io *io, int pos)
 }
 
 /* 0: off, 2: headset with a mic, 3: headset with a mic and a remote */
-static u8 mikey_detect_mode(struct mikey_io *io, int mode)
+static void mikey_detect_mode(struct mikey_io *io, int mode)
 {
 	static const u8 r0[] = { 0x00, 0x52, 0xbe, 0xbf };
 	u8 bit7 = cd_rd(io, 0) & 0x80;
@@ -686,7 +686,7 @@ static u8 mikey_detect_mode(struct mikey_io *io, int mode)
 	cd_wr(io, 0, bit7 | r0[mode]);
 	delay = 4 * (cd_rd(io, 5) & 0x1f);
 	fsleep((delay ? delay : 1) * 1000);
-	return cd_rd(io, 0x0b);
+	cd_rd(io, 0x0b); /* result unused: the read is part of the sequence */
 }
 
 static int mikey_acpi_h1en(struct cs_spec *spec, bool on)
@@ -749,7 +749,7 @@ static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 	mikey_ts_ramp(io, true);
 	mikey_set_ldo(io, 1);
 	fsleep(50000);
-	mikey_ts_switch(io, code == 1 ? 1 : 0);
+	mikey_ts_switch(io, code == 1);
 
 	codec_dbg(codec, "Mikey: orientation %d\n", code);
 	cd_rd(io, 0x0d);
@@ -805,8 +805,29 @@ off:
 	return err ? err : ret;
 }
 
-static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec);
-static void mikey_btn_disable(struct cs_spec *spec);
+static int mikey_find_adapter(struct device *dev, void *data)
+{
+	struct i2c_adapter *adap = i2c_verify_adapter(dev);
+	acpi_handle *sbus = data;
+
+	if (!adap || !adap->dev.parent ||
+	    ACPI_HANDLE(adap->dev.parent) != *sbus)
+		return 0;
+	return adap->nr + 1;
+}
+
+/* the SMBus adapter the MKY0 device sits on (\_SB.PCI0.SBUS) */
+static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec)
+{
+	acpi_handle bus0, sbus;
+	int nr;
+
+	if (ACPI_FAILURE(acpi_get_parent(spec->mikey_handle, &bus0)) ||
+	    ACPI_FAILURE(acpi_get_parent(bus0, &sbus)))
+		return NULL;
+	nr = i2c_for_each_dev(&sbus, mikey_find_adapter);
+	return nr > 0 ? i2c_get_adapter(nr - 1) : NULL;
+}
 
 /*
  * Headset buttons
@@ -888,6 +909,16 @@ static void cs420x_mba42_key_work(struct work_struct *work)
 	snd_hda_power_down(codec);
 }
 
+/* called with mikey_lock held */
+static void mikey_btn_disable(struct cs_spec *spec)
+{
+	if (!spec->mikey_btn_on)
+		return;
+	WRITE_ONCE(spec->mikey_btn_on, false);
+	cancel_delayed_work(&spec->mikey_key_work);
+	acpi_disable_gpe(NULL, spec->mikey_gpe);
+}
+
 static void cs420x_mba42_btn_work(struct work_struct *work)
 {
 	struct cs_spec *spec = container_of(work, struct cs_spec,
@@ -900,23 +931,23 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 	mutex_lock(&spec->mikey_lock);
 	/* disabled meanwhile: finishing the GPE leaves it disabled */
 	if (!spec->mikey_btn_on)
-		goto finish;
+		goto out;
 	present = mikey_plug_present(spec);
 	io.adap = mikey_get_adapter(spec);
-	if (io.adap) {
-		cd_rd(&io, 0x0e);
-		ev = cd_rd(&io, 0x0d) & ~spec->mikey_r8 & 0xdf;
-	}
-	if (!io.adap || io.err) {
+	if (!io.adap)
+		io.err = -ENODEV;
+	cd_rd(&io, 0x0e);
+	ev = cd_rd(&io, 0x0d) & ~spec->mikey_r8 & 0xdf;
+	if (io.err) {
 		/*
 		 * The line stays asserted until 0x0d is read: re-enabling
 		 * the GPE would make it fire again at once. Seen on resume,
 		 * before the chip is identified again.
 		 */
 		codec_dbg(codec, "Mikey: cannot read the buttons (%d), disabling them\n",
-			  io.adap ? io.err : -ENODEV);
+			  io.err);
 		mikey_btn_disable(spec);
-		goto put;
+		goto out;
 	}
 	if (!present)
 		WRITE_ONCE(spec->mikey_glitch, jiffies);
@@ -962,10 +993,9 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 	}
 	if (!ok)
 		spec->mikey_key = 0;
-put:
+out:
 	if (io.adap)
 		i2c_put_adapter(io.adap);
-finish:
 	acpi_finish_gpe(NULL, spec->mikey_gpe);
 	mutex_unlock(&spec->mikey_lock);
 }
@@ -1010,16 +1040,6 @@ static void mikey_btn_enable(struct cs_spec *spec, struct mikey_io *io,
 	WRITE_ONCE(spec->mikey_btn_on, true);
 }
 
-/* called with mikey_lock held */
-static void mikey_btn_disable(struct cs_spec *spec)
-{
-	if (!spec->mikey_btn_on)
-		return;
-	WRITE_ONCE(spec->mikey_btn_on, false);
-	cancel_delayed_work(&spec->mikey_key_work);
-	acpi_disable_gpe(NULL, spec->mikey_gpe);
-}
-
 static void mikey_off(struct cs_spec *spec, struct mikey_io *io)
 {
 	mikey_btn_disable(spec);
@@ -1027,30 +1047,6 @@ static void mikey_off(struct cs_spec *spec, struct mikey_io *io)
 		mikey_detect_mode(io, 0);
 	spec->mikey_in_reset = !mikey_acpi_h1en(spec, false);
 	spec->mikey_on = false;
-}
-
-static int mikey_find_adapter(struct device *dev, void *data)
-{
-	struct i2c_adapter *adap = i2c_verify_adapter(dev);
-	acpi_handle *sbus = data;
-
-	if (!adap || !adap->dev.parent ||
-	    ACPI_HANDLE(adap->dev.parent) != *sbus)
-		return 0;
-	return adap->nr + 1;
-}
-
-/* the SMBus adapter the MKY0 device sits on (\_SB.PCI0.SBUS) */
-static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec)
-{
-	acpi_handle bus0, sbus;
-	int nr;
-
-	if (ACPI_FAILURE(acpi_get_parent(spec->mikey_handle, &bus0)) ||
-	    ACPI_FAILURE(acpi_get_parent(bus0, &sbus)))
-		return NULL;
-	nr = i2c_for_each_dev(&sbus, mikey_find_adapter);
-	return nr > 0 ? i2c_get_adapter(nr - 1) : NULL;
 }
 
 /*
@@ -1092,7 +1088,6 @@ static void cs420x_mba42_select_mic(struct hda_codec *codec)
 {
 	struct cs_spec *spec = codec->spec;
 	unsigned int coef;
-
 	bool hs = spec->mikey_mic && spec->mikey_want_hs;
 
 	coef = cs_vendor_coef_get(codec, IDX_ADC_CFG) & ~MBA42_ADC_SEL_MASK;
@@ -1149,20 +1144,20 @@ static int cs420x_mba42_src_put(struct snd_kcontrol *kcontrol,
 	struct hda_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct cs_spec *spec = codec->spec;
 	unsigned int item = ucontrol->value.enumerated.item[0];
+	bool changed;
 
 	if (item > 1)
 		return -EINVAL;
 	mutex_lock(&spec->mikey_lock);
-	if (item == spec->mikey_want_hs) {
-		mutex_unlock(&spec->mikey_lock);
-		return 0;
+	changed = item != spec->mikey_want_hs;
+	if (changed) {
+		spec->mikey_want_hs = item;
+		snd_hda_power_up(codec);
+		cs420x_mba42_select_mic(codec);
+		snd_hda_power_down(codec);
 	}
-	spec->mikey_want_hs = item;
-	snd_hda_power_up(codec);
-	cs420x_mba42_select_mic(codec);
-	snd_hda_power_down(codec);
 	mutex_unlock(&spec->mikey_lock);
-	return 1;
+	return changed;
 }
 
 static const struct snd_kcontrol_new cs420x_mba42_src_ctl = {
@@ -1193,14 +1188,15 @@ static void cs420x_mba42_mikey_work(struct work_struct *work)
 	io.adap = mikey_get_adapter(spec);
 	if (!io.adap) {
 		/* i2c-i801 not loaded yet: try again for a while */
-		if (hp && ++spec->mikey_adap_tries < 15)
-			retry = true;
-		else if (hp)
-			codec_warn(codec, "Mikey: no SMBus adapter, headset mic unavailable\n");
-		if (!hp)
+		if (!hp) {
 			spec->mikey_adap_tries = 0;
-		if (!hp && spec->mikey_on)
-			mikey_off(spec, &io);
+			if (spec->mikey_on)
+				mikey_off(spec, &io);
+		} else if (++spec->mikey_adap_tries < 15) {
+			retry = true;
+		} else {
+			codec_warn(codec, "Mikey: no SMBus adapter, headset mic unavailable\n");
+		}
 		goto update;
 	}
 	spec->mikey_adap_tries = 0;
