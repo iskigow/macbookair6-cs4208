@@ -2184,13 +2184,19 @@ static void cs_remove(struct hda_codec *codec)
 		cancel_work_sync(&spec->mikey_btn_work);
 		cancel_delayed_work_sync(&spec->mikey_key_work);
 	}
+	/* cs_suspend() uses the spec: no runtime suspend while it is freed */
+	pm_runtime_get_noresume(hda_codec_dev(codec));
+	pm_runtime_barrier(hda_codec_dev(codec));
 	snd_hda_gen_remove(codec);
+	pm_runtime_put_noidle(hda_codec_dev(codec));
 }
 
 static int cs_suspend(struct hda_codec *codec)
 {
 	struct cs_spec *spec = codec->spec;
 
+	if (!spec) /* the driver is being removed */
+		return 0;
 	if (spec->mba6_hsmic) {
 		/*
 		 * On runtime suspend, do not wait for the works: they take a
