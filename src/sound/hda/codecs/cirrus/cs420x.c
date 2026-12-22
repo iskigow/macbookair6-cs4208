@@ -59,6 +59,11 @@ struct cs_spec {
 	bool mikey_btn_on; /* button interrupts enabled */
 	u8 mikey_r8; /* CD3282 register 8 (button interrupt mask) */
 	struct work_struct mikey_btn_work;
+	unsigned long mikey_btn_since; /* jiffies when the buttons were enabled */
+	unsigned long mikey_glitch; /* jiffies when P1IL last read 0 */
+	int mikey_key; /* button pressed and not released yet */
+	int mikey_report; /* button released, to report once confirmed */
+	struct delayed_work mikey_key_work;
 	bool mikey_redo; /* resumed from system sleep: identify again */
 	unsigned int mikey_tries; /* failed identifications of this plug */
 	acpi_handle mikey_handle; /* ACPI device of the Mikey chip */
@@ -812,11 +817,20 @@ static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec);
  * macOS driver, unmask the release of the centre button only while it is
  * pressed. Each press is reported as one key click.
  *
- * Pulling the plug out moves its contacts over the mic line, which the
- * chip reports as a press of the centre button. Like the macOS driver,
- * ignore the buttons while the jack-present line of the chip (P1IL)
- * reads 0.
+ * Moving the plug in or out drags its contacts over the mic line, which
+ * the chip reports as presses of the centre button. So:
+ * - like the macOS driver, ignore the buttons while the jack-present line
+ *   of the chip (P1IL) reads 0. It flickers while the plug moves, so also
+ *   for a second after it read 0, and during the first second after the
+ *   headset was identified, while the plug settles;
+ * - report a button when it is released, if the HP jack still reports
+ *   the plug in then and 100 ms later, and P1IL did not read 0 meanwhile:
+ *   an unplug often starts with a "press" that P1IL still sees as plugged;
+ * - a tone release (bit 4) without a tone press follows the contacts
+ *   moving: drop the centre press it comes with.
  */
+#define MBA42_KEY_CONFIRM_MS	100
+#define MBA42_BTN_SETTLE_MS	1000
 static const struct hda_jack_keymap cs420x_mba42_btn_keymap[] = {
 	{ SND_JACK_BTN_0, KEY_PLAYPAUSE },
 	{ SND_JACK_BTN_2, KEY_VOLUMEUP },
@@ -834,6 +848,34 @@ static u32 cs420x_mba42_gpe_handler(acpi_handle gpe_device, u32 gpe,
 	return ACPI_INTERRUPT_HANDLED;
 }
 
+static void cs420x_mba42_key_work(struct work_struct *work)
+{
+	struct cs_spec *spec = container_of(to_delayed_work(work),
+					    struct cs_spec, mikey_key_work);
+	struct hda_codec *codec = spec->codec;
+	unsigned long long present = 0;
+	int key = xchg(&spec->mikey_report, 0);
+	bool hp;
+
+	if (!key || !READ_ONCE(spec->mikey_btn_on))
+		return;
+	acpi_evaluate_integer(spec->mikey_handle, "P1IL", NULL, &present);
+	snd_hda_power_up(codec);
+	hp = snd_hda_jack_detect(codec, spec->gen.autocfg.hp_pins[0]);
+	/* P1IL read 0 since the release was queued: the plug moved */
+	if (time_after(READ_ONCE(spec->mikey_glitch) +
+		       msecs_to_jiffies(MBA42_KEY_CONFIRM_MS), jiffies))
+		present = 0;
+	if (hp && present) {
+		snd_hda_jack_set_button_state(codec, CS420X_VENDOR_NID, key);
+		snd_hda_jack_report_sync(codec);
+	} else {
+		codec_dbg(codec, "Mikey: button 0x%x dropped (unplugged)\n",
+			  key);
+	}
+	snd_hda_power_down(codec);
+}
+
 static void cs420x_mba42_btn_work(struct work_struct *work)
 {
 	struct cs_spec *spec = container_of(work, struct cs_spec,
@@ -841,7 +883,7 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 	struct hda_codec *codec = spec->codec;
 	struct mikey_io io = { };
 	unsigned long long present = 1;
-	int btn = 0;
+	bool ok, tone;
 	u8 ev;
 
 	mutex_lock(&spec->mikey_lock);
@@ -849,41 +891,64 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 		goto unlock;
 	acpi_evaluate_integer(spec->mikey_handle, "P1IL", NULL, &present);
 	io.adap = mikey_get_adapter(spec);
-	if (io.adap) {
-		cd_rd(&io, 0x0e);
-		ev = cd_rd(&io, 0x0d) & ~spec->mikey_r8 & 0xdf;
-		if (ev & 0x40) {
-			btn = SND_JACK_BTN_0;
-			spec->mikey_r8 &= ~0x80;
-		} else if (ev & 0x80) {
-			spec->mikey_r8 |= 0x80;
-		}
-		if (ev & 0x02)
-			btn = SND_JACK_BTN_2;
-		else if (ev & 0x01)
-			btn = SND_JACK_BTN_3;
-		if (ev & 0xc0)
-			cd_wr(&io, 8, spec->mikey_r8);
-		if (io.err)
-			codec_dbg(codec, "Mikey: button read failed (%d)\n",
-				  io.err);
-		else
-			codec_dbg(codec, "Mikey: button event 0x%x, plug %llu\n",
-				  ev, present);
-		if (!present)
-			btn = 0;
-		i2c_put_adapter(io.adap);
+	if (!io.adap)
+		goto finish;
+	cd_rd(&io, 0x0e);
+	ev = cd_rd(&io, 0x0d) & ~spec->mikey_r8 & 0xdf;
+	if (io.err) {
+		codec_dbg(codec, "Mikey: button read failed (%d)\n", io.err);
+		goto put;
 	}
+	if (!present)
+		WRITE_ONCE(spec->mikey_glitch, jiffies);
+	ok = present && time_after(jiffies, spec->mikey_btn_since +
+				   msecs_to_jiffies(MBA42_BTN_SETTLE_MS)) &&
+	     time_after(jiffies, spec->mikey_glitch +
+			msecs_to_jiffies(MBA42_BTN_SETTLE_MS));
+	codec_dbg(codec, "Mikey: button event 0x%x, plug %llu%s\n", ev,
+		  present, ok ? "" : ", ignored");
+	tone = spec->mikey_key == SND_JACK_BTN_2 ||
+	       spec->mikey_key == SND_JACK_BTN_3;
+	if (ev & 0x40) {
+		spec->mikey_r8 &= ~0x80;
+		spec->mikey_key = ok ? SND_JACK_BTN_0 : 0;
+	}
+	if (ev & 0x02)
+		spec->mikey_key = ok ? SND_JACK_BTN_2 : 0;
+	else if (ev & 0x01)
+		spec->mikey_key = ok ? SND_JACK_BTN_3 : 0;
+	if (ev & 0x80)
+		spec->mikey_r8 |= 0x80;
+	if (ev & 0xc0)
+		cd_wr(&io, 8, spec->mikey_r8);
+	if (ok && (ev & 0x90)) {
+		/* the HP jack often reports an unplug before P1IL does */
+		snd_hda_power_up(codec);
+		ok = snd_hda_jack_detect(codec, spec->gen.autocfg.hp_pins[0]);
+		snd_hda_power_down(codec);
+	}
+	if ((ev & 0x80 && spec->mikey_key == SND_JACK_BTN_0) ||
+	    (ev & 0x10 && tone)) {
+		/* released: report once the plug is known to be still in */
+		WRITE_ONCE(spec->mikey_report, ok ? spec->mikey_key : 0);
+		spec->mikey_key = 0;
+		if (ok)
+			mod_delayed_work(system_wq, &spec->mikey_key_work,
+					 msecs_to_jiffies(MBA42_KEY_CONFIRM_MS));
+	} else if (ev & 0x10) {
+		/* a tone release without a tone press: the plug moved */
+		WRITE_ONCE(spec->mikey_report, 0);
+		spec->mikey_key = 0;
+		cancel_delayed_work(&spec->mikey_key_work);
+	}
+	if (!ok)
+		spec->mikey_key = 0;
+put:
+	i2c_put_adapter(io.adap);
+finish:
 	acpi_finish_gpe(NULL, spec->mikey_gpe);
 unlock:
 	mutex_unlock(&spec->mikey_lock);
-
-	if (btn) {
-		snd_hda_power_up(codec);
-		snd_hda_jack_set_button_state(codec, CS420X_VENDOR_NID, btn);
-		snd_hda_jack_report_sync(codec);
-		snd_hda_power_down(codec);
-	}
 }
 
 /* called with mikey_lock held, once a headset with a mic is identified */
@@ -914,12 +979,16 @@ static void mikey_btn_enable(struct cs_spec *spec, struct mikey_io *io,
 	cd_rd(io, 0x0d);
 	cd_rd(io, 0x0e);
 	spec->mikey_r8 = remote ? 0xa0 : 0xbf;
+	spec->mikey_key = 0;
+	WRITE_ONCE(spec->mikey_report, 0);
+	spec->mikey_btn_since = jiffies;
+	spec->mikey_glitch = jiffies - msecs_to_jiffies(MBA42_BTN_SETTLE_MS);
 	cd_wr(io, 8, spec->mikey_r8);
 	cd_wr(io, 9, 0xff);
 	acpi_execute_simple_method(spec->mikey_handle, "H1IP", 0);
 	if (io->err || ACPI_FAILURE(acpi_enable_gpe(NULL, spec->mikey_gpe)))
 		return;
-	spec->mikey_btn_on = true;
+	WRITE_ONCE(spec->mikey_btn_on, true);
 }
 
 /* called with mikey_lock held */
@@ -927,7 +996,8 @@ static void mikey_btn_disable(struct cs_spec *spec)
 {
 	if (!spec->mikey_btn_on)
 		return;
-	spec->mikey_btn_on = false;
+	WRITE_ONCE(spec->mikey_btn_on, false);
+	cancel_delayed_work(&spec->mikey_key_work);
 	acpi_disable_gpe(NULL, spec->mikey_gpe);
 }
 
@@ -1561,6 +1631,7 @@ static void cs420x_fixup_mba42_hsmic(struct hda_codec *codec,
 		spec->codec = codec;
 		INIT_DELAYED_WORK(&spec->mikey_work, cs420x_mba42_mikey_work);
 		INIT_WORK(&spec->mikey_btn_work, cs420x_mba42_btn_work);
+		INIT_DELAYED_WORK(&spec->mikey_key_work, cs420x_mba42_key_work);
 		mutex_init(&spec->mikey_lock);
 		if (ACPI_FAILURE(acpi_get_handle(NULL, MBA42_MIKEY_PATH,
 						 &spec->mikey_handle)))
@@ -2014,6 +2085,7 @@ static void cs_remove(struct hda_codec *codec)
 			acpi_remove_gpe_handler(NULL, spec->mikey_gpe,
 						cs420x_mba42_gpe_handler);
 		cancel_work_sync(&spec->mikey_btn_work);
+		cancel_delayed_work_sync(&spec->mikey_key_work);
 	}
 	snd_hda_gen_remove(codec);
 }
@@ -2044,6 +2116,7 @@ static int cs_suspend(struct hda_codec *codec)
 		cancel_delayed_work_sync(&spec->mikey_work);
 		cs420x_mba42_mikey_stop(codec, false);
 		cancel_work_sync(&spec->mikey_btn_work);
+		cancel_delayed_work_sync(&spec->mikey_key_work);
 		spec->mikey_redo = true;
 	}
 	return 0;
