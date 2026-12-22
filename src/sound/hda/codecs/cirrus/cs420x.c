@@ -713,7 +713,7 @@ static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 {
 	struct hda_codec *codec = spec->codec;
 	int code, i, err, ret = MIKEY_NONE;
-	u8 id, ev, status;
+	u8 id, id_a, id_b, ev, status;
 
 	/* start from reset */
 	if (!spec->mikey_in_reset) {
@@ -764,13 +764,21 @@ static int mikey_identify(struct cs_spec *spec, struct mikey_io *io)
 			break;
 		fsleep(60000);
 	}
+	/*
+	 * Read the headset id (0x0a, 0x0b) whether or not the debug messages
+	 * are enabled, so that the chip sees the same sequence either way.
+	 */
+	id_a = cd_rd(io, 0x0a);
+	id_b = cd_rd(io, 0x0b);
 	codec_dbg(codec, "Mikey: mode 3, event 0x%x after %d polls, id 0x%x/0x%x\n",
-		  ev, i, cd_rd(io, 0x0a), cd_rd(io, 0x0b));
+		  ev, i, id_a, id_b);
 	if (ev & 0x08) {
 		fsleep(5000);
 		status = cd_rd(io, 0x0c);
+		id_a = cd_rd(io, 0x0a);
+		id_b = cd_rd(io, 0x0b);
 		codec_dbg(codec, "Mikey: remote, id 0x%x/0x%x, status 0x%x\n",
-			  cd_rd(io, 0x0a), cd_rd(io, 0x0b), status);
+			  id_a, id_b, status);
 		if (!io->err && (status & 0x02))
 			return MIKEY_REMOTE;
 	} else {
@@ -1031,7 +1039,8 @@ static void mikey_btn_enable(struct cs_spec *spec, struct mikey_io *io,
 	spec->mikey_key = 0;
 	WRITE_ONCE(spec->mikey_report, 0);
 	spec->mikey_btn_since = jiffies;
-	spec->mikey_glitch = jiffies - msecs_to_jiffies(MBA42_BTN_SETTLE_MS);
+	WRITE_ONCE(spec->mikey_glitch,
+		   jiffies - msecs_to_jiffies(MBA42_BTN_SETTLE_MS));
 	cd_wr(io, 8, spec->mikey_r8);
 	cd_wr(io, 9, 0xff);
 	acpi_execute_simple_method(spec->mikey_handle, "H1IP", 0);
