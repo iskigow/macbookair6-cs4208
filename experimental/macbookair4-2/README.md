@@ -71,6 +71,15 @@ spectrum is broadband, with no tone to filter out. The input volume in the
 sound settings only scales speech and hiss together (it sets the ADC gain
 after the +30 dB boost); 70-100% gives a good speech level.
 
+**The charger adds most of the noise.** With a non-Apple headset, a silent
+recording with the MagSafe charger connected had mains hum (60 Hz and 180 Hz)
+and a series of tones at 2-3.5 kHz, audible without any gain. On battery the
+noise was 5 dB lower overall, the 180 Hz hum 14 dB lower and the tones were gone,
+with only a faint 60 Hz hum left. The charger's ground reaches the mic through
+the ground shared by the 4-pole plug. The EarPods measurements above were
+probably made on the charger too, so record on battery (or try a grounded,
+3-pin charger) for the cleanest sound.
+
 macOS does not process the headset mic either: its layout applies noise
 reduction, equalisation and gain stages to the internal mic only. Call apps
 (Meet, Zoom, Discord...) suppress noise themselves. For a system-wide
