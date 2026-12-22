@@ -76,9 +76,10 @@ recording with the MagSafe charger connected had mains hum (60 Hz and 180 Hz)
 and a series of tones at 2-3.5 kHz, audible without any gain. On battery the
 noise was 5 dB lower overall, the 180 Hz hum 14 dB lower and the tones were gone,
 with only a faint 60 Hz hum left. The charger's ground reaches the mic through
-the ground shared by the 4-pole plug. The EarPods measurements above were
-probably made on the charger too, so record on battery (or try a grounded,
-3-pin charger) for the cleanest sound.
+the ground shared by the 4-pole plug. With the EarPods on battery the
+speech-to-hiss ratio stayed about the same (23.5 dB: the broadband hiss is their
+own), but the hum and tones were gone and the recording sounded cleaner. Record
+on battery (or try a grounded, 3-pin charger) for the cleanest sound.
 
 macOS does not process the headset mic either: its layout applies noise
 reduction, equalisation and gain stages to the internal mic only. Call apps
