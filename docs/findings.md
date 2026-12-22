@@ -189,8 +189,10 @@ not set by this repository.
 
 ## Not done yet
 
-- Headset buttons: the macOS driver has button-detection code for this
-  codec; how it handles play/pause and Apple-style volume buttons has not
-  been analysed yet, and nothing is implemented here.
+- Holding a headset button, and quick double clicks: each press is
+  reported as one click, and a second press right after a release is
+  dropped, because the codec marks it like the false presses caused by the
+  plug contacts (issue #43). How the buttons work is described in the
+  "MacBookAir6,x headset buttons" comment of `cs420x.c`.
 - Other CS4208 Macs (MacBookPro11,x/12,1, iMac, Mac mini) have different
   layouts; nothing here claims support for them.

@@ -136,10 +136,10 @@ and fill in the result of each step above. Read the files first: they
 should contain no personal data, and you can edit anything you do not
 want to share.
 
-## 9. Headset buttons (testing a pull request)
+## 9. Headset buttons
 
-Headset buttons are not in a release yet. If you were asked to test a
-pull request that adds them, install it as a development build
+The buttons are supported since v0.1.3. If you were asked to test a pull
+request that changes them, install it as a development build
 (README, "Testing unreleased code"), at your own risk:
 
 ```sh

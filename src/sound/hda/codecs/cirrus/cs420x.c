@@ -257,10 +257,10 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
  * bits of its value being the tag. The macOS driver enables it after
  * the headset was identified, with the sequence of
  * cs4208_mba6_btn_enable(). Bit 6 of the event is set on a press and
- * bit 7 on the release. Bits 9 and 11 are set on every event caused by
- * the plug contacts moving (a "press" when the plug is pulled out) or by
- * enabling the detection, and never on a real press, so such presses are
- * dropped. The codec also decodes the volume buttons of headsets that
+ * bit 7 on the release. Presses with bit 9 or 11 set are dropped: most
+ * events caused by the plug contacts moving (a "press" when the plug is
+ * pulled out) carry them, and real presses do not, except bit 11 on a
+ * quick second press (see below). The codec also decodes the volume buttons of headsets that
  * have them: bit 2 is set when volume up is pressed, bit 1 for volume
  * down and bit 5 on their release; the macOS driver ignores them while
  * bit 11 is set, and so does this one.
