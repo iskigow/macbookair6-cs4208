@@ -66,6 +66,7 @@ struct cs_spec {
 	struct delayed_work mikey_key_work;
 	bool mikey_redo; /* resumed from system sleep: identify again */
 	unsigned int mikey_tries; /* failed identifications of this plug */
+	unsigned int mikey_adap_tries; /* waits for the SMBus adapter */
 	acpi_handle mikey_handle; /* ACPI device of the Mikey chip */
 	struct delayed_work mikey_work;
 
@@ -805,6 +806,7 @@ off:
 }
 
 static struct i2c_adapter *mikey_get_adapter(struct cs_spec *spec);
+static void mikey_btn_disable(struct cs_spec *spec);
 
 /*
  * Headset buttons
@@ -848,24 +850,34 @@ static u32 cs420x_mba42_gpe_handler(acpi_handle gpe_device, u32 gpe,
 	return ACPI_INTERRUPT_HANDLED;
 }
 
+/* jack-present line of the chip; if it cannot be read, rely on the HP jack */
+static bool mikey_plug_present(struct cs_spec *spec)
+{
+	unsigned long long val;
+
+	if (ACPI_FAILURE(acpi_evaluate_integer(spec->mikey_handle, "P1IL",
+					       NULL, &val)))
+		return true;
+	return val;
+}
+
 static void cs420x_mba42_key_work(struct work_struct *work)
 {
 	struct cs_spec *spec = container_of(to_delayed_work(work),
 					    struct cs_spec, mikey_key_work);
 	struct hda_codec *codec = spec->codec;
-	unsigned long long present = 0;
 	int key = xchg(&spec->mikey_report, 0);
-	bool hp;
+	bool hp, present;
 
 	if (!key || !READ_ONCE(spec->mikey_btn_on))
 		return;
-	acpi_evaluate_integer(spec->mikey_handle, "P1IL", NULL, &present);
+	present = mikey_plug_present(spec);
 	snd_hda_power_up(codec);
 	hp = snd_hda_jack_detect(codec, spec->gen.autocfg.hp_pins[0]);
 	/* P1IL read 0 since the release was queued: the plug moved */
 	if (time_after(READ_ONCE(spec->mikey_glitch) +
 		       msecs_to_jiffies(MBA42_KEY_CONFIRM_MS), jiffies))
-		present = 0;
+		present = false;
 	if (hp && present) {
 		snd_hda_jack_set_button_state(codec, CS420X_VENDOR_NID, key);
 		snd_hda_jack_report_sync(codec);
@@ -882,21 +894,28 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 					    mikey_btn_work);
 	struct hda_codec *codec = spec->codec;
 	struct mikey_io io = { };
-	unsigned long long present = 1;
-	bool ok, tone;
+	bool present, ok, tone;
 	u8 ev;
 
 	mutex_lock(&spec->mikey_lock);
+	/* disabled meanwhile: finishing the GPE leaves it disabled */
 	if (!spec->mikey_btn_on)
-		goto unlock;
-	acpi_evaluate_integer(spec->mikey_handle, "P1IL", NULL, &present);
-	io.adap = mikey_get_adapter(spec);
-	if (!io.adap)
 		goto finish;
-	cd_rd(&io, 0x0e);
-	ev = cd_rd(&io, 0x0d) & ~spec->mikey_r8 & 0xdf;
-	if (io.err) {
-		codec_dbg(codec, "Mikey: button read failed (%d)\n", io.err);
+	present = mikey_plug_present(spec);
+	io.adap = mikey_get_adapter(spec);
+	if (io.adap) {
+		cd_rd(&io, 0x0e);
+		ev = cd_rd(&io, 0x0d) & ~spec->mikey_r8 & 0xdf;
+	}
+	if (!io.adap || io.err) {
+		/*
+		 * The line stays asserted until 0x0d is read: re-enabling
+		 * the GPE would make it fire again at once. Seen on resume,
+		 * before the chip is identified again.
+		 */
+		codec_dbg(codec, "Mikey: cannot read the buttons (%d), disabling them\n",
+			  io.adap ? io.err : -ENODEV);
+		mikey_btn_disable(spec);
 		goto put;
 	}
 	if (!present)
@@ -905,7 +924,7 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 				   msecs_to_jiffies(MBA42_BTN_SETTLE_MS)) &&
 	     time_after(jiffies, spec->mikey_glitch +
 			msecs_to_jiffies(MBA42_BTN_SETTLE_MS));
-	codec_dbg(codec, "Mikey: button event 0x%x, plug %llu%s\n", ev,
+	codec_dbg(codec, "Mikey: button event 0x%x, plug %d%s\n", ev,
 		  present, ok ? "" : ", ignored");
 	tone = spec->mikey_key == SND_JACK_BTN_2 ||
 	       spec->mikey_key == SND_JACK_BTN_3;
@@ -944,10 +963,10 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 	if (!ok)
 		spec->mikey_key = 0;
 put:
-	i2c_put_adapter(io.adap);
+	if (io.adap)
+		i2c_put_adapter(io.adap);
 finish:
 	acpi_finish_gpe(NULL, spec->mikey_gpe);
-unlock:
 	mutex_unlock(&spec->mikey_lock);
 }
 
@@ -1133,12 +1152,16 @@ static int cs420x_mba42_src_put(struct snd_kcontrol *kcontrol,
 
 	if (item > 1)
 		return -EINVAL;
-	if (item == spec->mikey_want_hs)
+	mutex_lock(&spec->mikey_lock);
+	if (item == spec->mikey_want_hs) {
+		mutex_unlock(&spec->mikey_lock);
 		return 0;
+	}
 	spec->mikey_want_hs = item;
 	snd_hda_power_up(codec);
 	cs420x_mba42_select_mic(codec);
 	snd_hda_power_down(codec);
+	mutex_unlock(&spec->mikey_lock);
 	return 1;
 }
 
@@ -1160,6 +1183,8 @@ static void cs420x_mba42_mikey_work(struct work_struct *work)
 	bool hp, retry = false;
 	int ret;
 
+	if (!spec->mikey_handle)
+		return;
 	snd_hda_power_up(codec);
 	hp = snd_hda_jack_detect(codec, hp_pin);
 	snd_hda_power_down(codec);
@@ -1167,12 +1192,18 @@ static void cs420x_mba42_mikey_work(struct work_struct *work)
 	mutex_lock(&spec->mikey_lock);
 	io.adap = mikey_get_adapter(spec);
 	if (!io.adap) {
-		/* i2c-i801 not loaded yet: try again later */
-		retry = hp;
+		/* i2c-i801 not loaded yet: try again for a while */
+		if (hp && ++spec->mikey_adap_tries < 15)
+			retry = true;
+		else if (hp)
+			codec_warn(codec, "Mikey: no SMBus adapter, headset mic unavailable\n");
+		if (!hp)
+			spec->mikey_adap_tries = 0;
 		if (!hp && spec->mikey_on)
 			mikey_off(spec, &io);
-		goto unlock;
+		goto update;
 	}
+	spec->mikey_adap_tries = 0;
 	if (spec->mikey_redo) {
 		spec->mikey_redo = false;
 		spec->mikey_on = false;
@@ -1211,8 +1242,7 @@ static void cs420x_mba42_mikey_work(struct work_struct *work)
 		codec_dbg(codec, "headset unplugged\n");
 	}
 	i2c_put_adapter(io.adap);
-unlock:
-	mutex_unlock(&spec->mikey_lock);
+update:
 	if (!hp)
 		spec->mikey_tries = 0;
 	if (retry)
@@ -1226,6 +1256,7 @@ unlock:
 	cs420x_mba42_jack_apply(codec);
 	snd_hda_jack_report_sync(codec);
 	snd_hda_power_down(codec);
+	mutex_unlock(&spec->mikey_lock);
 }
 
 static void cs420x_mba42_hp_jack_cb(struct hda_codec *codec,
@@ -1408,7 +1439,13 @@ static int cs_init(struct hda_codec *codec)
 			/* cs_coef_init_verbs reset the input selection */
 			cs420x_mba42_select_mic(codec);
 			cs420x_mba42_jack_apply(codec);
-			if (spec->mikey_redo)
+			/*
+			 * After a system sleep cs_suspend() may not have run
+			 * (direct-complete of a runtime-suspended codec): check
+			 * that the chip is still identified on every resume.
+			 */
+			if (spec->mikey_handle &&
+			    (spec->mikey_redo || READ_ONCE(spec->mikey_on)))
 				mod_delayed_work(system_wq, &spec->mikey_work,
 						 msecs_to_jiffies(500));
 		}
@@ -2112,7 +2149,8 @@ static int cs_suspend(struct hda_codec *codec)
 	 * system sleep put it in reset and identify the headset again on
 	 * resume, as the macOS driver does.
 	 */
-	if (spec->mba42_hsmic && !pm_runtime_enabled(hda_codec_dev(codec))) {
+	if (spec->mba42_hsmic && spec->mikey_handle &&
+	    !pm_runtime_enabled(hda_codec_dev(codec))) {
 		cancel_delayed_work_sync(&spec->mikey_work);
 		cs420x_mba42_mikey_stop(codec, false);
 		cancel_work_sync(&spec->mikey_btn_work);
