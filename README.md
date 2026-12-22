@@ -1,8 +1,14 @@
-# macbookair6-cs4208
+# macbookair6-cs420x
 
-Linux support work for the Cirrus Logic CS4208 audio codec in the
-MacBookAir6,1 / MacBookAir6,2 (Mid 2013 and Early 2014), starting with the **headset
-microphone on the combo jack**, which has never worked on Linux
+> **Name change.** This project was called *macbookair6-cs4208*. It is now
+> *macbookair6-cs420x* because it also supports the CS4206 codec of the
+> MacBookAir4,2. The repository, its URL and the DKMS package keep the name
+> `macbookair6-cs4208`, so the commands below are unchanged.
+
+Linux support work for the Cirrus Logic CS420x audio codecs in MacBook Airs:
+the CS4208 in the MacBookAir6,1 / MacBookAir6,2 (Mid 2013 and Early 2014) and,
+experimentally, the CS4206 in the MacBookAir4,2 (Mid 2011). It started with the
+**headset microphone on the combo jack**, which has never worked on Linux
 ([Launchpad bug 1410618](https://bugs.launchpad.net/ubuntu/+source/alsa-driver/+bug/1410618)).
 
 **Purpose:** mature this fix in public before proposing it to the Linux
@@ -28,20 +34,36 @@ With the fix:
   button, and volume up/down on headsets that send them (tested with an
   Apple headset), reported as media keys.
 
+On the **MacBookAir4,2** (experimental, see
+[experimental/macbookair4-2](experimental/macbookair4-2/README.md) and
+[#39](https://github.com/iskigow/macbookair6-cs4208/issues/39)), where the
+headset is handled by an Apple "Mikey" chip next to the codec:
+
+- the headset mic works (Apple EarPods and a non-Apple headset tested), and
+  plain headphones keep the internal mic;
+- the headset buttons work: play/pause, and volume up/down on Apple headsets;
+- it keeps working across unplug/replug and system sleep;
+- the internal mic now records on both channels.
+
+The MacBookAir4,2 support is not in a release yet: to try it, install a
+development build (see *Testing unreleased code* below).
+
 ## Tested
 
 | Machine | Kernel | Arch | Result | Reports |
 |---|---|---|---|---|
 | MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic and 7.0.0-48-generic (full test protocol); 7.0.0-43-generic (same sources, module machine code verified); 7.0.0-45/46-generic (same sources, not booted) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
 | MacBookAir6,2 | — | — | untested | help wanted: [#7](https://github.com/iskigow/macbookair6-cs4208/issues/7) |
+| MacBookAir4,2 | Ubuntu 7.0.0-48-generic | x86_64 | works (experimental) | [#39](https://github.com/iskigow/macbookair6-cs4208/issues/39) |
 
 All test reports, open and closed, are listed under the
 [`hardware-test`](https://github.com/iskigow/macbookair6-cs4208/issues?q=label%3Ahardware-test)
 label.
 
 The code is architecture-independent and only changes behaviour on codecs
-with subsystem ID 106b:7100 or 106b:7200 (MacBookAir6,x); every other
-machine using this driver keeps the stock behaviour.
+with subsystem ID 106b:7100 or 106b:7200 (MacBookAir6,x) or 106b:5b00
+(MacBookAir4,2); every other machine using this driver keeps the stock
+behaviour.
 
 ### Supported kernels
 
@@ -187,13 +209,15 @@ especially welcome, as are reports of things that do not work.
 
 [docs/findings.md](docs/findings.md) explains the hardware, what the
 macOS driver does, what was missing on Linux and why each part of the
-fix is there.
+fix is there. For the MacBookAir4,2, see
+[experimental/macbookair4-2](experimental/macbookair4-2/README.md).
 
 ## Reverse engineering statement
 
 The required codec settings were found by studying how the macOS 11.6
-AppleHDA driver behaves on this machine (its symbols, disassembly and
-layout data), for interoperability, and by experiment on the hardware.
+AppleHDA driver behaves on these machines (its symbols, disassembly and
+layout data), and for the MacBookAir4,2 also the macOS 10.13.6 AppleHDA and
+AppleMikeyDriver, for interoperability, and by experiment on the hardware.
 Only behaviour is described here. This repository contains no Apple code
 and no Apple files.
 
@@ -219,6 +243,7 @@ modprobe.d/ optional setting that keeps the HDA controller awake
 scripts/    collect-evidence.sh (test reports), check-publish.sh
 tests/      tests for the packaging and scripts
 docs/       findings, testing protocol, AI disclosure
+experimental/ notes and test scripts not installed by the package
 ```
 
 ## License
