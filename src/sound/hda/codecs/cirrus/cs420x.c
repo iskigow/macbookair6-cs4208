@@ -269,10 +269,11 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
  * press that reads exactly like a real one (0x41), almost always 20-30 ms
  * later, and also when it is enabled again for the same plug after its
  * contacts moved. So the buttons are ignored for 100 ms each time the
- * detection is enabled, and for a second after a new plug, while it
- * settles. The longer time is not used each time because the detection
- * is enabled again at each codec resume, including the one caused by a
- * press, where it would drop real presses.
+ * detection is enabled, and from an unplug until a second after the
+ * detection is enabled for the new plug, while it settles. The longer
+ * time is not used each time because the detection is enabled again at
+ * each codec resume, including the one caused by a press, where it would
+ * drop real presses.
  *
  * The stock jack layer reports a button as a press immediately followed
  * by a release, so each press is reported as one key click when it
@@ -401,7 +402,8 @@ static void cs4208_mba6_btn_cb(struct hda_codec *codec,
 	if (ev & (CS4208_BTN_EV_RELEASE | CS4208_BTN_EV_VOL_RELEASE |
 		  CS4208_BTN_EV_PLUG))
 		WRITE_ONCE(spec->btn_held, false);
-	settling = time_before(jiffies, READ_ONCE(spec->btn_settle));
+	settling = READ_ONCE(spec->btn_replug) ||
+		   time_before(jiffies, READ_ONCE(spec->btn_settle));
 	if (!(ev & (CS4208_BTN_EV_NOISE | CS4208_BTN_EV_PLUG))) {
 		if (ev & CS4208_BTN_EV_VOLUP)
 			btn = SND_JACK_BTN_2;
