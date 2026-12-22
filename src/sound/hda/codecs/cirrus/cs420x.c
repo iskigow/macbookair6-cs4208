@@ -43,7 +43,7 @@ struct cs_spec {
 	bool btn_held; /* play/pause pressed and not released yet */
 	unsigned long btn_last_event; /* jiffies of the last button event */
 	bool btn_replug; /* the plug was out since the last probe result */
-	unsigned long btn_settle; /* ignore the buttons until then (jiffies) */
+	unsigned long btn_settle; /* ignore play/pause until then (jiffies) */
 	unsigned int hsmic_waits; /* probes postponed for the buttons */
 	unsigned int hsmic_retries; /* probes repeated as no mic was found */
 	struct hda_codec *codec;
@@ -268,12 +268,12 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
  * With a plug pushed in slowly, enabling the detection can also cause a
  * press that reads exactly like a real one (0x41), almost always 20-30 ms
  * later, and also when it is enabled again for the same plug after its
- * contacts moved. So the buttons are ignored for 100 ms each time the
- * detection is enabled, and from an unplug until a second after the
- * detection is enabled for the new plug, while it settles. The longer
- * time is not used each time because the detection is enabled again at
- * each codec resume, including the one caused by a press, where it would
- * drop real presses.
+ * contacts moved. So play/pause is ignored for 100 ms each time the
+ * detection is enabled. A longer time would drop real presses: the
+ * detection is also enabled at each codec resume, including the one
+ * caused by a press, and people press a button right after plugging in.
+ * No false volume press was ever seen. All buttons are ignored from an
+ * unplug until the new plug was probed.
  *
  * The stock jack layer reports a button as a press immediately followed
  * by a release, so each press is reported as one key click when it
@@ -297,8 +297,7 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
  * sleep, cs_suspend() waits for a running hsmic_work. The button
  * callback only reads the event and does not access the codec.
  */
-#define CS4208_BTN_ENABLE_MS	100	/* buttons ignored once enabled */
-#define CS4208_BTN_SETTLE_MS	1000	/* the same, after a new plug */
+#define CS4208_BTN_ENABLE_MS	100	/* play/pause ignored once enabled */
 
 #define CS4208_BTN_EV_VOLDOWN	BIT(1)	/* volume down pressed */
 #define CS4208_BTN_EV_VOLUP	BIT(2)	/* volume up pressed */
@@ -326,11 +325,10 @@ static void cs4208_mba6_hsbias_clamp(struct hda_codec *codec, bool on)
 	cs_vendor_coef_set(codec, 0x1c, coef);
 }
 
-static void cs4208_mba6_btn_enable(struct hda_codec *codec, bool new_plug)
+static void cs4208_mba6_btn_enable(struct hda_codec *codec)
 {
 	struct cs_spec *spec = codec->spec;
 	struct hda_jack_tbl *jack;
-	unsigned long settle;
 	unsigned int coef, pinctl;
 
 	jack = snd_hda_jack_tbl_get(codec, CS4208_VENDOR_NID);
@@ -361,10 +359,8 @@ static void cs4208_mba6_btn_enable(struct hda_codec *codec, bool new_plug)
 			    AC_VERB_SET_PIN_WIDGET_CONTROL, pinctl);
 	cs4208_mba6_hsbias_clamp(codec, true);
 	WRITE_ONCE(spec->btn_last_event, jiffies - msecs_to_jiffies(1000));
-	settle = jiffies + msecs_to_jiffies(new_plug ? CS4208_BTN_SETTLE_MS :
-						       CS4208_BTN_ENABLE_MS);
-	if (time_after(settle, spec->btn_settle))
-		WRITE_ONCE(spec->btn_settle, settle);
+	WRITE_ONCE(spec->btn_settle,
+		   jiffies + msecs_to_jiffies(CS4208_BTN_ENABLE_MS));
 	WRITE_ONCE(spec->btn_enabled, true);
 	codec_dbg(codec, "headset buttons on\n");
 }
@@ -391,7 +387,7 @@ static void cs4208_mba6_btn_cb(struct hda_codec *codec,
 {
 	struct cs_spec *spec = codec->spec;
 	unsigned int ev = cb->unsol_res & ~AC_UNSOL_RES_TAG;
-	bool settling;
+	bool replug;
 	int btn = 0;
 
 	if (!READ_ONCE(spec->btn_enabled)) {
@@ -402,8 +398,7 @@ static void cs4208_mba6_btn_cb(struct hda_codec *codec,
 	if (ev & (CS4208_BTN_EV_RELEASE | CS4208_BTN_EV_VOL_RELEASE |
 		  CS4208_BTN_EV_PLUG))
 		WRITE_ONCE(spec->btn_held, false);
-	settling = READ_ONCE(spec->btn_replug) ||
-		   time_before(jiffies, READ_ONCE(spec->btn_settle));
+	replug = READ_ONCE(spec->btn_replug);
 	if (!(ev & (CS4208_BTN_EV_NOISE | CS4208_BTN_EV_PLUG))) {
 		if (ev & CS4208_BTN_EV_VOLUP)
 			btn = SND_JACK_BTN_2;
@@ -413,9 +408,9 @@ static void cs4208_mba6_btn_cb(struct hda_codec *codec,
 	if (btn) {
 		codec_dbg(codec, "headset button: volume %s (0x%x)%s\n",
 			  btn == SND_JACK_BTN_2 ? "up" : "down", ev,
-			  settling ? ", ignored" : "");
+			  replug ? ", ignored" : "");
 		WRITE_ONCE(spec->btn_held, true);
-		if (settling)
+		if (replug)
 			return;
 		snd_hda_jack_set_button_state(codec, CS4208_VENDOR_NID, btn);
 		return;
@@ -424,7 +419,8 @@ static void cs4208_mba6_btn_cb(struct hda_codec *codec,
 		return;
 	if (!(ev & CS4208_BTN_EV_PLUG))
 		WRITE_ONCE(spec->btn_held, true);
-	if (settling || (ev & (CS4208_BTN_EV_PLUG | CS4208_BTN_EV_NOISE))) {
+	if (replug || time_before(jiffies, READ_ONCE(spec->btn_settle)) ||
+	    (ev & (CS4208_BTN_EV_PLUG | CS4208_BTN_EV_NOISE))) {
 		codec_dbg(codec, "headset button: spurious press 0x%x\n", ev);
 		return;
 	}
@@ -508,14 +504,13 @@ static void cs4208_mba6_hsmic_work(struct work_struct *work)
 	}
 	if (!hp && replug)
 		WRITE_ONCE(spec->btn_replug, true);
-	replug |= !spec->hsmic_present;
 	if (present != spec->hsmic_present) {
 		codec_dbg(codec, "headset mic %s\n",
 			  present ? "present" : "absent");
 		cs4208_mba6_hsmic_set(codec, present);
 	}
 	if (present)
-		cs4208_mba6_btn_enable(codec, replug);
+		cs4208_mba6_btn_enable(codec);
 out:
 	snd_hda_power_down(codec);
 }
