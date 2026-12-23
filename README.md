@@ -6,8 +6,8 @@
 > `macbookair6-cs4208`, so the commands below are unchanged.
 
 Linux support work for the Cirrus Logic CS420x audio codecs in MacBook Airs:
-the CS4208 in the MacBookAir6,1 / MacBookAir6,2 (Mid 2013 and Early 2014) and,
-experimentally, the CS4206 in the MacBookAir4,2 (Mid 2011). It started with the
+the CS4208 in the MacBookAir6,1 / MacBookAir6,2 (Mid 2013 and Early 2014) and
+the CS4206 in the MacBookAir4,2 (Mid 2011). It started with the
 **headset microphone on the combo jack**, which has never worked on Linux
 ([Launchpad bug 1410618](https://bugs.launchpad.net/ubuntu/+source/alsa-driver/+bug/1410618)).
 
@@ -18,9 +18,9 @@ repository becomes the patch series sent to the ALSA maintainers.
 
 ## Status
 
-Experimental. The fix works on the maintainer's MacBookAir6,1 and is
-being merged here as a series of reviewed pull requests, one per future
-kernel patch. Releases are listed under
+Experimental. The fix works on the maintainer's MacBookAir6,1 and
+MacBookAir4,2 and is being merged here as a series of reviewed pull
+requests, one per future kernel patch. Releases are listed under
 [Releases](https://github.com/iskigow/macbookair6-cs4208/releases); the
 commands below install the latest one.
 
@@ -34,10 +34,8 @@ With the fix:
   button, and volume up/down on headsets that send them (tested with an
   Apple headset), reported as media keys.
 
-On the **MacBookAir4,2** (experimental, see
-[experimental/macbookair4-2](experimental/macbookair4-2/README.md) and
-[#39](https://github.com/iskigow/macbookair6-cs4208/issues/39)), where the
-headset is handled by an Apple "Mikey" chip next to the codec:
+On the **MacBookAir4,2**, where the headset is handled by an Apple "Mikey"
+chip next to the codec (see [docs/macbookair4-2.md](docs/macbookair4-2.md)):
 
 - the headset mic works (Apple EarPods and a non-Apple headset tested), and
   plain headphones keep the internal mic;
@@ -45,16 +43,13 @@ headset is handled by an Apple "Mikey" chip next to the codec:
 - it keeps working across unplug/replug and system sleep;
 - the internal mic now records on both channels.
 
-The MacBookAir4,2 support is not in a release yet: to try it, install a
-development build (see *Testing unreleased code* below).
-
 ## Tested
 
 | Machine | Kernel | Arch | Result | Reports |
 |---|---|---|---|---|
 | MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic and 7.0.0-48-generic (full test protocol); 7.0.0-43-generic (same sources, module machine code verified); 7.0.0-45/46-generic (same sources, not booted) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
 | MacBookAir6,2 | — | — | untested | help wanted: [#7](https://github.com/iskigow/macbookair6-cs4208/issues/7) |
-| MacBookAir4,2 | Ubuntu 7.0.0-48-generic | x86_64 | works (experimental) | [#39](https://github.com/iskigow/macbookair6-cs4208/issues/39) |
+| MacBookAir4,2 | Ubuntu 7.0.0-48-generic | x86_64 | works | [#39](https://github.com/iskigow/macbookair6-cs4208/issues/39) |
 
 All test reports, open and closed, are listed under the
 [`hardware-test`](https://github.com/iskigow/macbookair6-cs4208/issues?q=label%3Ahardware-test)
@@ -210,7 +205,7 @@ especially welcome, as are reports of things that do not work.
 [docs/findings.md](docs/findings.md) explains the hardware, what the
 macOS driver does, what was missing on Linux and why each part of the
 fix is there. For the MacBookAir4,2, see
-[experimental/macbookair4-2](experimental/macbookair4-2/README.md).
+[docs/macbookair4-2.md](docs/macbookair4-2.md).
 
 ## Reverse engineering statement
 
@@ -243,7 +238,6 @@ modprobe.d/ optional setting that keeps the HDA controller awake
 scripts/    collect-evidence.sh (test reports), check-publish.sh
 tests/      tests for the packaging and scripts
 docs/       findings, testing protocol, AI disclosure
-experimental/ notes and test scripts not installed by the package
 ```
 
 ## License
