@@ -41,7 +41,7 @@ struct cs_spec {
 	bool btn_held; /* play/pause pressed and not released yet */
 	unsigned long btn_last_event; /* jiffies of the last button event */
 	bool btn_replug; /* the plug was out since the last probe result */
-	unsigned long btn_settle; /* ignore play/pause until then (jiffies) */
+	unsigned long btn_settle; /* ignore the buttons until then (jiffies) */
 	unsigned int hsmic_waits; /* probes postponed for the buttons */
 	unsigned int hsmic_retries; /* probes repeated as no mic was found */
 	struct hda_codec *codec;
@@ -274,10 +274,10 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
  *   (a real press within about 100 ms of a release has NOISE set as well,
  *   and is lost);
  * - a slowly pushed plug gives a press exactly like a real one, almost
- *   always 20-30 ms after the detection is enabled: play/pause is ignored
+ *   always 20-30 ms after the detection is enabled: the buttons are ignored
  *   for CS4208_BTN_ENABLE_MS, no longer, as the detection is also enabled
  *   at each codec resume, including the one caused by a press;
- * - all buttons are ignored from an unplug until the new plug was probed.
+ * - they are also ignored from an unplug until the new plug was probed.
  * The jack layer reports press and release together: a held button is one
  * click.
  *
@@ -295,7 +295,7 @@ static void cs4208_mba6_hsmic_set(struct hda_codec *codec, bool present)
  * sleep, cs_suspend() waits for a running hsmic_work. The button
  * callback only reads the event and does not access the codec.
  */
-#define CS4208_BTN_ENABLE_MS	100	/* play/pause ignored once enabled */
+#define CS4208_BTN_ENABLE_MS	100	/* buttons ignored once enabled */
 #define CS4208_BTN_IDLE_MS	1000	/* no mic probe so soon after an event */
 
 #define CS4208_BTN_EV_VOLDOWN	BIT(1)	/* volume down pressed */
@@ -372,46 +372,38 @@ static void cs4208_mba6_btn_cb(struct hda_codec *codec,
 {
 	struct cs_spec *spec = codec->spec;
 	unsigned int ev = cb->unsol_res & ~AC_UNSOL_RES_TAG;
-	bool replug;
-	int btn = 0;
+	bool plug = ev & CS4208_BTN_EV_PLUG;
+	bool noise = plug || (ev & CS4208_BTN_EV_NOISE);
+	bool ignore;
+	int btn;
 
 	if (!READ_ONCE(spec->btn_enabled)) {
 		codec_dbg(codec, "headset button event 0x%x ignored\n", ev);
 		return;
 	}
 	WRITE_ONCE(spec->btn_last_event, jiffies);
-	if (ev & (CS4208_BTN_EV_RELEASE | CS4208_BTN_EV_VOL_RELEASE |
-		  CS4208_BTN_EV_PLUG))
+	if (plug || (ev & (CS4208_BTN_EV_RELEASE | CS4208_BTN_EV_VOL_RELEASE)))
 		WRITE_ONCE(spec->btn_held, false);
-	replug = READ_ONCE(spec->btn_replug);
-	if (!(ev & (CS4208_BTN_EV_NOISE | CS4208_BTN_EV_PLUG))) {
-		if (ev & CS4208_BTN_EV_VOLUP)
-			btn = SND_JACK_BTN_2;
-		else if (ev & CS4208_BTN_EV_VOLDOWN)
-			btn = SND_JACK_BTN_3;
-	}
-	if (btn) {
-		codec_dbg(codec, "headset button: volume %s (0x%x)%s\n",
-			  btn == SND_JACK_BTN_2 ? "up" : "down", ev,
-			  replug ? ", ignored" : "");
+
+	if (!noise && (ev & CS4208_BTN_EV_VOLUP))
+		btn = SND_JACK_BTN_2;
+	else if (!noise && (ev & CS4208_BTN_EV_VOLDOWN))
+		btn = SND_JACK_BTN_3;
+	else if (ev & CS4208_BTN_EV_PRESS)
+		btn = SND_JACK_BTN_0;
+	else
+		return;
+	if (!plug)
 		WRITE_ONCE(spec->btn_held, true);
-		if (replug)
-			return;
+
+	ignore = noise || READ_ONCE(spec->btn_replug) ||
+		 time_before(jiffies, READ_ONCE(spec->btn_settle));
+	codec_dbg(codec, "headset button: %s (0x%x)%s\n",
+		  btn == SND_JACK_BTN_0 ? "play/pause" :
+		  btn == SND_JACK_BTN_2 ? "volume up" : "volume down",
+		  ev, ignore ? ", ignored" : "");
+	if (!ignore)
 		snd_hda_jack_set_button_state(codec, CS4208_VENDOR_NID, btn);
-		return;
-	}
-	if (!(ev & CS4208_BTN_EV_PRESS))
-		return;
-	if (!(ev & CS4208_BTN_EV_PLUG))
-		WRITE_ONCE(spec->btn_held, true);
-	if (replug || time_before(jiffies, READ_ONCE(spec->btn_settle)) ||
-	    (ev & (CS4208_BTN_EV_PLUG | CS4208_BTN_EV_NOISE))) {
-		codec_dbg(codec, "headset button: spurious press 0x%x\n", ev);
-		return;
-	}
-	codec_dbg(codec, "headset button: play/pause (0x%x)\n", ev);
-	snd_hda_jack_set_button_state(codec, CS4208_VENDOR_NID,
-				      SND_JACK_BTN_0);
 }
 
 /* is a button in use, so that the mic probe must wait? */
