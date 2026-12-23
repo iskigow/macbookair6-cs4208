@@ -34,7 +34,6 @@ struct cs_spec {
 
 	bool mba6_hsmic; /* MacBookAir6,x combo-jack headset mic */
 	bool hsmic_present; /* last headset mic probe result */
-	int hsmic_hp_last; /* HP jack state at the last probe, -1: unknown */
 	struct delayed_work hsmic_work;
 	int hp_cached; /* last settled HP jack state, -1: unknown */
 	struct delayed_work hp_verify_work;
@@ -419,23 +418,15 @@ static void cs4208_mba6_btn_cb(struct hda_codec *codec,
 static bool cs4208_mba6_btn_busy(struct hda_codec *codec)
 {
 	struct cs_spec *spec = codec->spec;
-	bool lost;
 
 	if (!spec->btn_enabled)
 		return false;
 	/* no plug, no button: the mic is gone, probe at once */
 	if (!snd_hda_jack_detect(codec, spec->gen.autocfg.hp_pins[0]))
 		return false;
-	/*
-	 * No button event can come if the codec lost its state (system
-	 * sleep). The read also keeps the codec from runtime-suspending,
-	 * which would cancel the postponed probe.
-	 */
-	snd_hda_power_up(codec);
-	lost = !snd_hda_codec_read(codec, CS4208_VENDOR_NID, 0,
-				   CS4208_VERB_GET_MIC_UNSOL, 0);
-	snd_hda_power_down(codec);
-	if (lost)
+	/* no button event can come if the codec lost its state (system sleep) */
+	if (!snd_hda_codec_read(codec, CS4208_VENDOR_NID, 0,
+				CS4208_VERB_GET_MIC_UNSOL, 0))
 		return false;
 	return READ_ONCE(spec->btn_held) ||
 	       time_before(jiffies, READ_ONCE(spec->btn_last_event) +
@@ -450,18 +441,22 @@ static void cs4208_mba6_hsmic_work(struct work_struct *work)
 	bool present = false;
 	bool replug, retry, hp;
 
+	/*
+	 * This also restarts the autosuspend delay, so that no runtime
+	 * suspend cancels a postponed or repeated probe.
+	 */
+	snd_hda_power_up(codec);
 	/* a pressed button shorts the mic line: probe once it is idle */
 	if (spec->hsmic_waits < CS4208_HSMIC_WAITS &&
 	    cs4208_mba6_btn_busy(codec)) {
 		if (!spec->hsmic_waits++)
 			codec_dbg(codec, "headset mic probe postponed (buttons in use)\n");
-		mod_delayed_work(system_wq, &spec->hsmic_work,
+		mod_delayed_work(system_percpu_wq, &spec->hsmic_work,
 				 msecs_to_jiffies(CS4208_HSMIC_WAIT_MS));
-		return;
+		goto out;
 	}
 	spec->hsmic_waits = 0;
 
-	snd_hda_power_up(codec);
 	cs4208_mba6_btn_disable(codec);
 	/* taken before the HP state is read, so that no unplug is missed */
 	replug = xchg(&spec->btn_replug, false);
@@ -482,7 +477,7 @@ static void cs4208_mba6_hsmic_work(struct work_struct *work)
 		spec->hsmic_retries++;
 		codec_dbg(codec, "headset mic not found, retrying\n");
 		/* not mod_: an HP jack event may have queued it sooner */
-		queue_delayed_work(system_wq, &spec->hsmic_work,
+		queue_delayed_work(system_percpu_wq, &spec->hsmic_work,
 				   msecs_to_jiffies(CS4208_HSMIC_RETRY_MS));
 		goto out;
 	}
@@ -497,25 +492,15 @@ out:
 	snd_hda_power_down(codec);
 }
 
-static void cs4208_mba6_hsmic_update(struct hda_codec *codec)
+static void cs4208_mba6_hsmic_schedule(struct cs_spec *spec)
 {
-	struct cs_spec *spec = codec->spec;
-	hda_nid_t hp_pin = spec->gen.autocfg.hp_pins[0];
-	int hp;
-
-	if (!hp_pin)
-		return;
-	hp = snd_hda_jack_detect(codec, hp_pin);
-	if (hp == spec->hsmic_hp_last)
-		return;
-	spec->hsmic_hp_last = hp;
 	spec->hsmic_retries = 0;
 	/*
 	 * Probe once the state has settled, see hp_verify_work(); the macOS
 	 * driver also waits 500 ms.
 	 */
-	mod_delayed_work(system_wq, &spec->hsmic_work,
-			 msecs_to_jiffies(hp ? 500 : 300));
+	mod_delayed_work(system_percpu_wq, &spec->hsmic_work,
+			 msecs_to_jiffies(spec->hp_cached ? 500 : 300));
 }
 
 /*
@@ -526,14 +511,16 @@ static void cs4208_mba6_hp_jack_cb(struct hda_codec *codec,
 				   struct hda_jack_callback *cb)
 {
 	struct cs_spec *spec = codec->spec;
+	int hp = snd_hda_jack_detect(codec, spec->gen.autocfg.hp_pins[0]);
 
-	spec->hp_cached = snd_hda_jack_detect(codec,
-					      spec->gen.autocfg.hp_pins[0]);
-	if (!spec->hp_cached) {
+	if (!hp) {
 		WRITE_ONCE(spec->btn_held, false);
 		WRITE_ONCE(spec->btn_replug, true);
 	}
-	cs4208_mba6_hsmic_update(codec);
+	if (hp == spec->hp_cached)
+		return;
+	spec->hp_cached = hp;
+	cs4208_mba6_hsmic_schedule(spec);
 }
 
 /*
@@ -579,7 +566,7 @@ static void cs4208_mba6_hp_resume_hold(struct hda_codec *codec)
 		return;
 	cs_jack_set_present(codec, spec->gen.autocfg.hp_pins[0],
 			    spec->hp_cached);
-	mod_delayed_work(system_wq, &spec->hp_verify_work,
+	mod_delayed_work(system_percpu_wq, &spec->hp_verify_work,
 			 msecs_to_jiffies(200));
 }
 
@@ -1015,7 +1002,7 @@ static void cs420x_mba42_btn_work(struct work_struct *work)
 		WRITE_ONCE(spec->mikey_report, ok ? spec->mikey_key : 0);
 		spec->mikey_key = 0;
 		if (ok)
-			mod_delayed_work(system_wq, &spec->mikey_key_work,
+			mod_delayed_work(system_percpu_wq, &spec->mikey_key_work,
 					 msecs_to_jiffies(MBA42_KEY_CONFIRM_MS));
 	} else if (ev & 0x10) {
 		/* a tone release without a tone press: the plug moved */
@@ -1268,7 +1255,7 @@ update:
 	if (!hp)
 		spec->mikey_tries = 0;
 	if (retry)
-		mod_delayed_work(system_wq, &spec->mikey_work,
+		mod_delayed_work(system_percpu_wq, &spec->mikey_work,
 				 msecs_to_jiffies(hp && io.adap ? 300 : 2000));
 	snd_hda_power_up(codec);
 	spec->mikey_mic = hp && spec->mikey_on;
@@ -1293,7 +1280,7 @@ static void cs420x_mba42_hp_jack_cb(struct hda_codec *codec,
 		cs420x_mba42_jack_apply(codec);
 	}
 
-	mod_delayed_work(system_wq, &spec->mikey_work, msecs_to_jiffies(300));
+	mod_delayed_work(system_percpu_wq, &spec->mikey_work, msecs_to_jiffies(300));
 }
 
 /*
@@ -1467,7 +1454,7 @@ static int cs_init(struct hda_codec *codec)
 			 */
 			if (spec->mikey_handle &&
 			    (spec->mikey_redo || READ_ONCE(spec->mikey_on)))
-				mod_delayed_work(system_wq, &spec->mikey_work,
+				mod_delayed_work(system_percpu_wq, &spec->mikey_work,
 						 msecs_to_jiffies(500));
 		}
 	} else if (spec->vendor_nid == CS4208_VENDOR_NID) {
@@ -1482,7 +1469,6 @@ static int cs_init(struct hda_codec *codec)
 			cs_jack_set_present(codec, CS4208_HSMIC_PIN,
 					    spec->hsmic_present);
 			cs4208_mba6_hp_resume_hold(codec);
-			spec->hsmic_hp_last = -1;
 		}
 	}
 
@@ -1493,7 +1479,8 @@ static int cs_init(struct hda_codec *codec)
 
 		if (spec->hp_cached < 0 && hp_pin)
 			spec->hp_cached = snd_hda_jack_detect(codec, hp_pin);
-		cs4208_mba6_hsmic_update(codec);
+		if (hp_pin)
+			cs4208_mba6_hsmic_schedule(spec);
 	}
 
 	if (spec->gpio_mask) {
@@ -1947,7 +1934,6 @@ static void cs4208_fixup_mba6_hsmic(struct hda_codec *codec,
 	spec->gpio_data |= CS4208_GPIO_HSMIC;
 	spec->mba6_hsmic = true;
 	spec->codec = codec;
-	spec->hsmic_hp_last = -1;
 	spec->btn_replug = true;
 	INIT_DELAYED_WORK(&spec->hsmic_work, cs4208_mba6_hsmic_work);
 	spec->hp_cached = -1;
