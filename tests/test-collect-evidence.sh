@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# scripts/collect-evidence.sh: always completes (exit 0), writes one report
-# in the current directory and never leaks personal data.
+# scripts/collect-evidence.sh: writes one report in the current directory
+# (exit 0) or says that it cannot (exit 1), and never leaks personal data.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 script="$here/scripts/collect-evidence.sh"
@@ -179,9 +179,25 @@ no_leaks "$r" "--buttons"
 : > "$devs"
 r=$(EVIDENCE_EVTEST="$work/k/bin/evtest" rep_in "$work/k/d" --buttons)
 grep -q '^  inputs: none found$' "$r" 2>/dev/null && ok "no HDA inputs reported" || bad "no inputs: $(grep -A2 '^\[buttons\]' "$r" 2>/dev/null)"
-"$script" --help | grep -q "without the hardware or driver" && ok "--help prints the whole header" || bad "--help cut short"
+"$script" --help | grep -q "when the command line is wrong" && ok "--help prints the whole header" || bad "--help cut short"
 
-# 7. unknown option
+# 7. the report cannot be written: say so and fail
+fails_to_write() { # <label> <rc> <output>
+	[ "$2" -eq 1 ] && ok "$1: exit 1" || bad "$1: exit $2"
+	grep -q 'Report written' <<< "$3" && bad "$1: claims that the report was written" || ok "$1: no false success"
+	grep -q '^Cannot write the report' <<< "$3" && ok "$1: says why" || bad "$1: no error message"
+}
+if [ "$(id -u)" -ne 0 ]; then
+	mkdir "$work/ro"; chmod 555 "$work/ro"
+	o=$(cd "$work/ro" && EVIDENCE_SYSROOT="$work/root" "$script" 2>&1); fails_to_write "read-only directory" $? "$o"
+	chmod 755 "$work/ro"
+else echo "skip: read-only directory (running as root)"; fi
+# a file size limit fails in the middle of the report, like a full disk
+mkdir "$work/full"
+o=$(cd "$work/full" && ulimit -f 1 && "$script" 2>&1); fails_to_write "write error" $? "$o"
+[ -z "$(ls "$work/full")" ] && ok "write error: no incomplete report left" || bad "write error: incomplete report left"
+
+# 8. unknown option
 "$script" --bogus > /dev/null 2>&1; rc=$?
 [ $rc -eq 2 ] && ok "unknown option rejected (2)" || bad "unknown option rc=$rc"
 exit $fail
