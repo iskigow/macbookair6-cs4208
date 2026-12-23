@@ -47,9 +47,9 @@ chip next to the codec (see [docs/macbookair4-2.md](docs/macbookair4-2.md)):
 
 | Machine | Kernel | Arch | Result | Reports |
 |---|---|---|---|---|
-| MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic and 7.0.0-48-generic (full test protocol); 7.0.0-43-generic (same sources, module machine code verified); 7.0.0-45/46-generic (same sources, not booted) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
+| MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic and 7.0.0-48-generic (full test protocol); 7.0.0-56-generic (mic, buttons, system sleep); 7.0.0-43-generic (same sources, module machine code verified); 7.0.0-45/46-generic (same sources, not booted) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
 | MacBookAir6,2 | — | — | untested | help wanted: [#7](https://github.com/iskigow/macbookair6-cs4208/issues/7) |
-| MacBookAir4,2 | Ubuntu 7.0.0-48-generic | x86_64 | works | [#39](https://github.com/iskigow/macbookair6-cs4208/issues/39) |
+| MacBookAir4,2 | Ubuntu 7.0.0-48-generic and 7.0.0-56-generic | x86_64 | works | [#39](https://github.com/iskigow/macbookair6-cs4208/issues/39) |
 
 All test reports, open and closed, are listed under the
 [`hardware-test`](https://github.com/iskigow/macbookair6-cs4208/issues?q=label%3Ahardware-test)
@@ -69,13 +69,12 @@ nobody ends up with corrupted memory or silent audio, DKMS only builds the
 module for kernels that were verified to match:
 
 - Ubuntu `7.0.0-43-generic`, `7.0.0-44-generic`, `7.0.0-45-generic`,
-  `7.0.0-46-generic`, `7.0.0-48-generic` (Ubuntu released no 7.0.0-47).
+  `7.0.0-46-generic`, `7.0.0-48-generic`, `7.0.0-56-generic`.
 
 On any other kernel DKMS skips the build and the stock driver keeps
 working (without the headset mic). This includes routine kernel
-updates: after Ubuntu installs a newer kernel (for example
-7.0.0-49-generic), the headset mic stops working on that kernel until a
-release adds it. Check the
+updates: after Ubuntu installs a kernel that is not listed, the headset
+mic stops working on that kernel until a release adds it. Check the
 [releases](https://github.com/iskigow/macbookair6-cs4208/releases) and
 [#8](https://github.com/iskigow/macbookair6-cs4208/issues/8), or keep
 booting a supported kernel from the boot menu. A header set for mainline 7.0.x is

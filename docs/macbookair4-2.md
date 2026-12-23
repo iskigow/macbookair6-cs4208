@@ -6,9 +6,9 @@ README; nothing else is needed.
 
 Known limits:
 
-- It was tested on one MacBookAir4,2, with Ubuntu's 7.0.0-48 kernel and three
-  headsets: Apple EarPods, a non-Apple headset with one button, and plain
-  headphones.
+- It was tested on one MacBookAir4,2, with three headsets: Apple EarPods, a
+  non-Apple headset with one button, and plain headphones. The kernels were
+  Ubuntu's 7.0.0-48 and, with the EarPods only, 7.0.0-56.
 - With a poor contact in the jack the mic may not be found until the plug is
   re-seated. Plugging in and out a few times can clean a jack that was not used
   for long.
