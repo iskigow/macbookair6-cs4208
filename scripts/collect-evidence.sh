@@ -6,7 +6,8 @@
 #
 #   scripts/collect-evidence.sh            facts only
 #   scripts/collect-evidence.sh --record   also records 5 s from the default
-#                                          input (2 s silence, then speech)
+#                                          input: stay silent for 2 s, then
+#                                          speak (1-2 s is compared with 3-5 s)
 #   scripts/collect-evidence.sh --buttons  also records the headset button
 #                                          key events for 20 s (needs evtest
 #                                          and sudo)
@@ -23,9 +24,11 @@
 # (kernel log, recording, modprobe options) have the user name, real name
 # and host name replaced, and the whole report has home paths and MAC
 # addresses replaced. Read the report before attaching it. Run it as your
-# normal user (recording goes through your desktop audio session). It
-# always exits 0 unless the command line is wrong, also on machines
-# without the hardware or driver.
+# normal user (recording goes through your desktop audio session).
+#
+# Exit status: 0 when the report was written, also on machines without the
+# hardware or driver; 1 when it could not be written, or when --debug-on or
+# --debug-off failed; 2 when the command line is wrong.
 set -u
 VERSION=1
 record=0
@@ -355,6 +358,16 @@ if [ -n "${EVIDENCE_REDACT_ONLY:-}" ]; then redact; exit 0; fi
 
 NOW=$(date -u +%s)
 out="evidence-$(date -u -d "@$NOW" +%Y%m%d-%H%M%SZ).txt"
+cannot_write() {
+	echo "Cannot write the report to $PWD/$out: $1" >&2
+	exit 1
+}
+# before the report, which may ask the user to speak or press buttons
+{ : > "$out"; } 2>/dev/null || cannot_write "is the directory writable?"
 report | redact > "$out"
+if [ "${PIPESTATUS[1]}" -ne 0 ]; then
+	rm -f -- "$out"
+	cannot_write "write error (is the disk full?). The incomplete file was removed."
+fi
 echo "Report written to $out — please read it before attaching it to an issue."
 exit 0
