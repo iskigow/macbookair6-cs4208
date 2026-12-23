@@ -1900,10 +1900,7 @@ static void cs4208_fixup_mba6_hsmic(struct hda_codec *codec,
 		if (!hp_pin || snd_hda_jack_bind_keymap(codec, CS4208_VENDOR_NID,
 							cs4208_mba6_btn_keymap,
 							hp_pin))
-			snd_hda_jack_add_kctl(codec, CS4208_VENDOR_NID,
-					      "Headset Jack", false,
-					      SND_JACK_HEADSET,
-					      cs4208_mba6_btn_keymap);
+			codec_warn(codec, "cannot report the headset buttons\n");
 		return;
 	}
 	if (action == HDA_FIXUP_ACT_PROBE) {
