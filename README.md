@@ -81,6 +81,24 @@ unplugging, the buttons and system sleep were not tested on them, and
 neither was the MacBookAir4,2. If something fails there, please open an
 issue.
 
+New kernels are tested differently on each machine:
+
+- **MacBookAir6,x:** each new kernel gets the automatic test above before
+  it is added to the list. The full protocol is repeated, in part or
+  completely, when someone reports a problem.
+- **MacBookAir4,2:** new kernels are tested **on demand**, when the
+  maintainer's machine is in use or when someone sends a report. Its
+  headset mic depends on a second chip, outside the sound card, and on
+  Apple's firmware, so a virtual machine cannot test it: each kernel has
+  to be booted on the machine. DKMS still builds the driver there for
+  every kernel in the list, tested on that machine or not; the table
+  above says which ones were.
+
+Test reports and suggestions to improve the automatic test are welcome,
+above all a way to cover the MacBookAir4,2: use
+[#8](https://github.com/iskigow/macbookair6-cs4208/issues/8) or see
+[docs/testing.md](docs/testing.md).
+
 On any other kernel DKMS skips the build and the stock driver keeps
 working (without the headset mic). This includes routine kernel
 updates: after Ubuntu installs a kernel that is not listed, the headset

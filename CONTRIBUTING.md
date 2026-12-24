@@ -101,7 +101,10 @@ target kernel exactly. To add a kernel:
 4. On that kernel, run `tests/test-stock-equivalence.sh`: the unmodified
    import must build to the same machine code as the stock module.
 5. Test the fix on the hardware, then add the kernel to
-   `BUILD_EXCLUSIVE_KERNEL` in `dkms.conf` and to the README.
+   `BUILD_EXCLUSIVE_KERNEL` in `dkms.conf` and to the README. The
+   automatic test on a MacBookAir6,x is enough to add a kernel; the
+   README must say what was not tested. The MacBookAir4,2 is tested on
+   demand (README, "Supported kernels") and does not hold a kernel back.
 
 Kernels before 6.17 keep this driver in `sound/pci/hda/patch_cirrus.c`
 and need a separate port (see the issue).
