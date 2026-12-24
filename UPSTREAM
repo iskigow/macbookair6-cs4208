@@ -11,5 +11,6 @@ b6af84afebab898958e2a972acab3783ed1849c826961f8333f01bd127572b49  sound/hda/comm
 # tag Ubuntu-7.0.0-44.44 (identical in Ubuntu-7.0.0-43.43)
 21b31260451c5fd4868f030cad31b86012acd3e5091caaa39a902d648073d2a9  ubuntu-7.0/hda_local.h
 # ubuntu-7.0.0-57/: same repository, tag Ubuntu-7.0.0-57.57
+# (identical in Ubuntu-7.0.0-58.58, -59.59 and -60.60)
 9d3b874a94cb61524a7ae35f77a4267f81041f2daff8cd57eb9ec780334975b8  ubuntu-7.0.0-57/hda_jack.h
 21b31260451c5fd4868f030cad31b86012acd3e5091caaa39a902d648073d2a9  ubuntu-7.0.0-57/hda_local.h
