@@ -30,6 +30,14 @@ expect 7.0.0-58-generic ubuntu-7.0.0-57
 expect 7.0.0-59-generic ubuntu-7.0.0-57
 expect 7.0.0-60-generic ubuntu-7.0.0-57
 expect 7.0.0-61-generic FAIL
+expect 7.3.0-23-generic ubuntu-7.3
+expect 7.3.0-24-generic ubuntu-7.3
+expect 7.3.0-25-generic ubuntu-7.3
+expect 7.3.0-26-generic FAIL
+expect 7.3.0-27-generic ubuntu-7.3
+expect 7.3.0-28-generic FAIL
+expect 7.3.0-22-generic FAIL
+expect 7.3.0 FAIL
 expect 7.0.0-49-generic FAIL
 expect 7.0.0-44-lowlatency FAIL
 expect 6.18.0 FAIL

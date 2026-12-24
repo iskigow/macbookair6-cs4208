@@ -14,3 +14,11 @@ b6af84afebab898958e2a972acab3783ed1849c826961f8333f01bd127572b49  sound/hda/comm
 # (identical in Ubuntu-7.0.0-58.58, -59.59 and -60.60)
 9d3b874a94cb61524a7ae35f77a4267f81041f2daff8cd57eb9ec780334975b8  ubuntu-7.0.0-57/hda_jack.h
 21b31260451c5fd4868f030cad31b86012acd3e5091caaa39a902d648073d2a9  ubuntu-7.0.0-57/hda_local.h
+# ubuntu-7.3/: git.launchpad.net/~ubuntu-kernel/ubuntu/+source/linux/+git/stonking,
+# tag Ubuntu-7.3.0-23.23 (identical in -24.24, -25.25 and -27.27)
+c1f46247b8dc659d53e4afc5c4eeb5cf8ce45878eda454a77a209b11fdaa8b78  ubuntu-7.3/hda_auto_parser.h
+9d3b874a94cb61524a7ae35f77a4267f81041f2daff8cd57eb9ec780334975b8  ubuntu-7.3/hda_jack.h
+a70a791c8713eb236a0422612a8a9f81089b8ac29ba5b3d077be57315c3dc9c2  ubuntu-7.3/hda_local.h
+
+# Stock drivers for tests/test-stock-equivalence.sh (tests/stock/), same tag
+6f0d3e1bd1117d3443ffbc8de31cd92c3295f0cff0a035f1691f74f937bb51be  ubuntu-7.3/cs420x.c
