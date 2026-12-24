@@ -25,6 +25,8 @@ expect 7.0.0-46-generic ubuntu-7.0
 expect 7.0.0-47-generic FAIL
 expect 7.0.0-48-generic ubuntu-7.0
 expect 7.0.0-56-generic ubuntu-7.0
+expect 7.0.0-57-generic ubuntu-7.0.0-57
+expect 7.0.0-58-generic FAIL
 expect 7.0.0-49-generic FAIL
 expect 7.0.0-44-lowlatency FAIL
 expect 6.18.0 FAIL

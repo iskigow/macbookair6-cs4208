@@ -1,0 +1,6 @@
+Header set for the Ubuntu 7.0.0-57-generic kernel.
+
+Both files are copied from the Ubuntu kernel source (tag Ubuntu-7.0.0-57.57).
+hda_local.h is the same file as in ../ubuntu-7.0. hda_jack.h adds the member
+"struct hda_jack_tbl *next" to struct hda_jack_tbl: this kernel keeps the jack
+table as a linked list instead of an array.
