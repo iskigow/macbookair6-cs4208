@@ -47,7 +47,7 @@ chip next to the codec (see [docs/macbookair4-2.md](docs/macbookair4-2.md)):
 
 | Machine | Kernel | Arch | Result | Reports |
 |---|---|---|---|---|
-| MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic and 7.0.0-48-generic (full test protocol); 7.0.0-56-generic (mic, buttons, system sleep); 7.0.0-43-generic (same sources, module machine code verified); 7.0.0-45/46-generic (same sources, not booted) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
+| MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic and 7.0.0-48-generic (full test protocol); 7.0.0-56-generic (mic, buttons, system sleep); 7.0.0-57/58/59/60-generic (automatic sound test only, see below); 7.0.0-43-generic (same sources, module machine code verified); 7.0.0-45/46-generic (same sources, not booted) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
 | MacBookAir6,2 | — | — | untested | help wanted: [#7](https://github.com/iskigow/macbookair6-cs4208/issues/7) |
 | MacBookAir4,2 | Ubuntu 7.0.0-48-generic and 7.0.0-56-generic | x86_64 | works | [#39](https://github.com/iskigow/macbookair6-cs4208/issues/39) |
 
@@ -69,7 +69,17 @@ nobody ends up with corrupted memory or silent audio, DKMS only builds the
 module for kernels that were verified to match:
 
 - Ubuntu `7.0.0-43-generic`, `7.0.0-44-generic`, `7.0.0-45-generic`,
-  `7.0.0-46-generic`, `7.0.0-48-generic`, `7.0.0-56-generic`.
+  `7.0.0-46-generic`, `7.0.0-48-generic`, `7.0.0-56-generic`,
+  `7.0.0-57-generic`, `7.0.0-58-generic`, `7.0.0-59-generic`,
+  `7.0.0-60-generic`.
+
+`7.0.0-57-generic` to `7.0.0-60-generic` passed a basic automatic test
+only: a virtual machine running each kernel was given the real sound card
+of a MacBookAir6,1, and the driver found the headset mic and recorded a
+test tone through the headset mic and the internal mic. Plugging and
+unplugging, the buttons and system sleep were not tested on them, and
+neither was the MacBookAir4,2. If something fails there, please open an
+issue.
 
 On any other kernel DKMS skips the build and the stock driver keeps
 working (without the headset mic). This includes routine kernel

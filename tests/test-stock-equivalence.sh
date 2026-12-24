@@ -5,6 +5,8 @@
 # machine-code identical to the distribution's stock module (proves that the
 # selected internal-header set matches the running kernel). Also builds with
 # the wrong header set as a negative control: that build must differ.
+# For a kernel that is not installed, set KVER, KDIR (its headers) and
+# STOCK_KO (the stock module from its package).
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 kver=${KVER:-$(uname -r)}
@@ -14,7 +16,7 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 # stock module: DKMS's archived original first (DKMS replaces the live one),
 # then the distribution path; any compression
 stock=""
-for f in /var/lib/dkms/*/original_module/"$kver"/*/snd-hda-codec-cs420x.ko* \
+for f in "${STOCK_KO:-}" /var/lib/dkms/*/original_module/"$kver"/*/snd-hda-codec-cs420x.ko* \
 	 /lib/modules/"$kver"/kernel/sound/hda/codecs/cirrus/snd-hda-codec-cs420x.ko*; do
 	case "$f" in *.ko|*.ko.zst|*.ko.xz|*.ko.gz) [ -f "$f" ] && { stock=$f; break; } ;; esac
 done

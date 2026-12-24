@@ -6,6 +6,8 @@
 case "$1" in
 7.0.0-43-generic|7.0.0-44-generic|7.0.0-45-generic|7.0.0-46-generic|7.0.0-48-generic|7.0.0-56-generic)
 	echo ubuntu-7.0 ;;
+7.0.0-57-generic|7.0.0-58-generic|7.0.0-59-generic|7.0.0-60-generic)
+	echo ubuntu-7.0.0-57 ;;
 *)
 	if printf '%s\n' "$1" | grep -Eqx '7\.0\.[0-9]+'; then
 		echo mainline-7.0
