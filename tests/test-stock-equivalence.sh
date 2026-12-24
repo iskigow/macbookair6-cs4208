@@ -32,6 +32,11 @@ echo "stock module: $stock"
 # pristine sources = src/ at the root commit (later commits carry the fixes)
 root=$(git -C "$here" rev-list --max-parents=0 HEAD) || { echo "FAIL: needs a git checkout"; exit 1; }
 git -C "$here" archive "$root" src | tar -x -C "$work" || exit 1
+# kernels whose stock driver is no longer the imported one keep it in tests/stock/
+set_name=$("$here/packaging/select-headers.sh" "$kver") || { echo "FAIL: $kver unsupported"; exit 1; }
+if [ -f "$here/tests/stock/$set_name/cs420x.c" ]; then
+	cp "$here/tests/stock/$set_name/cs420x.c" "$work/src/sound/hda/codecs/cirrus/" || exit 1
+fi
 
 disasm() { # normalise symbol-label numbers (e.g. __UNIQUE_ID_xxx123)
 	objdump -d --no-show-raw-insn "$1" | tail -n +3 | sed -E 's/[0-9]+>/N>/g'
@@ -45,7 +50,6 @@ build() { # <header set override or empty> <out .ko>
 }
 
 fail=0
-set_name=$("$here/packaging/select-headers.sh" "$kver") || { echo "FAIL: $kver unsupported"; exit 1; }
 
 build "" "$work/ours.ko" || { echo "FAIL: build"; exit 1; }
 # exactly one hda_local.h, from the expected place

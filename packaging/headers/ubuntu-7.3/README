@@ -1,0 +1,6 @@
+Header set for the Ubuntu 7.3.0-23, -24, -25 and -27-generic kernels.
+
+The files are copied from the Ubuntu kernel source (tag Ubuntu-7.3.0-23.23,
+identical in -24.24, -25.25 and -27.27).
+Besides the changes in ../ubuntu-7.0.0-57, hda_auto_parser.h drops a parameter
+of snd_hda_get_pin_label() and hda_local.h adds hda_append_suffix().
