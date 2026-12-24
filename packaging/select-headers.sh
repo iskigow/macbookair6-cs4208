@@ -10,11 +10,11 @@ case "$1" in
 	echo ubuntu-7.0.0-57 ;;
 7.3.0-23-generic|7.3.0-24-generic|7.3.0-25-generic|7.3.0-27-generic)
 	echo ubuntu-7.3 ;;
+7.0.[1-9])
+	echo mainline-7.0 ;;
+7.0.1[0-4]) # mainline took Ubuntu's hda_local.h change in 7.0.10
+	echo ubuntu-7.0 ;;
 *)
-	if printf '%s\n' "$1" | grep -Eqx '7\.0\.[0-9]+'; then
-		echo mainline-7.0
-	else
-		echo "select-headers: kernel '$1' is not supported (see README, 'Supported kernels')" >&2
-		exit 1
-	fi ;;
+	echo "select-headers: kernel '$1' is not supported (see README, 'Supported kernels')" >&2
+	exit 1 ;;
 esac

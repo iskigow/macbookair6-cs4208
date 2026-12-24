@@ -1,3 +1,4 @@
-Header set for mainline Linux 7.0.x kernels. It is empty on purpose: the
-pristine v7.0 headers in src/sound/hda/common/ already match mainline.
-Not yet verified on hardware, so dkms.conf does not build for these kernels.
+Header set for mainline Linux 7.0.1 to 7.0.9 kernels. It is empty on purpose:
+the pristine v7.0 headers in src/sound/hda/common/ already match them.
+Not verified on hardware, so dkms.conf does not build for these kernels.
+From 7.0.10 on, mainline uses the ubuntu-7.0 set.

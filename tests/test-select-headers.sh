@@ -43,6 +43,11 @@ expect 7.0.0-44-lowlatency FAIL
 expect 6.18.0 FAIL
 expect 6.17.0-5-generic FAIL
 expect 7.0.3 mainline-7.0
+expect 7.0.9 mainline-7.0
+expect 7.0.10 ubuntu-7.0
+expect 7.0.14 ubuntu-7.0
+expect 7.0.15 FAIL
+expect 7.0.100 FAIL
 expect 7.0 FAIL
 expect 7.0.3-arch1-1 FAIL
 expect 7.1.0 FAIL

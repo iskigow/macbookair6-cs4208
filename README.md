@@ -110,8 +110,10 @@ updates: after Ubuntu installs a kernel that is not listed, the headset
 mic stops working on that kernel until a release adds it. Check the
 [releases](https://github.com/iskigow/macbookair6-cs4208/releases) and
 [#8](https://github.com/iskigow/macbookair6-cs4208/issues/8), or keep
-booting a supported kernel from the boot menu. A header set for mainline 7.0.x is
-included but not yet verified. Support for other kernels is tracked in
+booting a supported kernel from the boot menu.
+
+Mainline 7.0.14 passed the same automatic test, but DKMS does not build
+for mainline kernels. Support for other kernels is tracked in
 the issues; see [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-kernel) to
 help.
 

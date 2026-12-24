@@ -1,4 +1,5 @@
-Header set for Ubuntu 7.0.0-43/-44-generic kernels.
+Header set for the Ubuntu 7.0.0-43 to -56-generic kernels, and for mainline
+7.0.10 to 7.0.14, which have the same hda_local.h.
 
 hda_local.h is copied from the Ubuntu kernel source (tag Ubuntu-7.0.0-44.44,
 identical in Ubuntu-7.0.0-43.43). It differs from mainline v7.0 only by the
