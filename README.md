@@ -51,7 +51,7 @@ chip next to the codec (see [docs/macbookair4-2.md](docs/macbookair4-2.md)):
 | MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic and 7.0.0-48-generic (full test protocol); 7.0.0-56-generic (mic, buttons, system sleep); 7.0.0-57/58/59/60-generic and 7.3.0-23/24/27-generic (automatic sound test only, see below); 7.3.0-25-generic (same sources, software tests only); 7.0.0-43-generic (same sources, module machine code verified); 7.0.0-45/46-generic (same sources, not booted) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
 | MacBookAir6,2 | — | — | untested | help wanted: [#7](https://github.com/iskigow/macbookair6-cs4208/issues/7) |
 | MacBookAir7,1 (11-inch, Early 2015) | — | — | untested | help wanted: [#14](https://github.com/iskigow/macbookair6-cs4208/issues/14) |
-| MacBookAir7,2 (13-inch, Early 2015) | Kubuntu 7.0.0-56-generic | x86_64 | works: tested by a contributor, not by the maintainer; the full test protocol was not run | [#14](https://github.com/iskigow/macbookair6-cs4208/issues/14) |
+| MacBookAir7,2 (13-inch, Early 2015) | Kubuntu 7.0.0-56-generic | x86_64 | works: tested by a contributor, not by the maintainer (headset mic, buttons, plugging and unplugging, also during system sleep) | [#59](https://github.com/iskigow/macbookair6-cs4208/pull/59), [#14](https://github.com/iskigow/macbookair6-cs4208/issues/14) |
 | MacBookAir4,2 | Ubuntu 7.0.0-48-generic and 7.0.0-56-generic | x86_64 | works | [#39](https://github.com/iskigow/macbookair6-cs4208/issues/39) |
 
 All test reports, open and closed, are listed under the
@@ -237,6 +237,25 @@ report* issue with the file produced by `scripts/collect-evidence.sh`.
 The script collects no personal data (no user or host names, serial
 numbers or network addresses). Reports from MacBookAir6,2 owners are
 especially welcome, as are reports of things that do not work.
+
+### Something that used to work stopped working
+
+Open a *Bug report* issue. What helps most is one evidence report from
+the version that fails and one from the version that worked:
+
+1. On the version that fails, run `scripts/collect-evidence.sh --debug-on`,
+   repeat what fails, then run `scripts/collect-evidence.sh`.
+2. Find out what changed. If you updated the kernel, boot the previous
+   one from the boot menu. If you updated this driver, remove it (see
+   [Uninstall](#uninstall)) and install the version that worked: the
+   commands of [Install](#install) with, for example, `VER=0.1.5`.
+3. Repeat step 1 there. Change only one thing at a time, the kernel or
+   the driver.
+4. Attach both files and say which one works. Read them first and remove
+   anything you do not want to share.
+
+If you cannot go back to the version that worked, send the report from
+the one that fails: it is already useful.
 
 ## How it works
 
