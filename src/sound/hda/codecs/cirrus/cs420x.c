@@ -1859,6 +1859,7 @@ static const struct hda_quirk cs4208_mac_fixup_tbl[] = {
 	SND_PCI_QUIRK(0x106b, 0x7200, "MacBookAir 6,2", CS4208_MBA6),
 	SND_PCI_QUIRK(0x106b, 0x7800, "MacPro 6,1", CS4208_MACMINI),
 	SND_PCI_QUIRK(0x106b, 0x7b00, "MacBookPro 12,1", CS4208_MBP11),
+	SND_PCI_QUIRK(0x106b, 0x7d00, "MacBookAir 7,1", CS4208_MBA6),
 	SND_PCI_QUIRK(0x106b, 0x7e00, "MacBookAir 7,2", CS4208_MBA6),
 	SND_PCI_QUIRK(0x106b, 0x7f00, "iMac 16,1", CS4208_MBP11),
 	{} /* terminator */
@@ -1878,7 +1879,7 @@ static void cs4208_fixup_gpio0(struct hda_codec *codec,
 }
 
 /*
- * MacBookAir6,1/6,2/7,2: headset mic on the combo jack (pin 0x18).
+ * MacBookAir6,1/6,2/7,1/7,2: headset mic on the combo jack (pin 0x18).
  *
  * The mic line is only connected when GPIO4 is driven high and vendor
  * coefficient 0x1a is set to 0xa6, as the macOS driver does for a CTIA
