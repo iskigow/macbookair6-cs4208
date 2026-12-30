@@ -181,6 +181,25 @@ r=$(EVIDENCE_EVTEST="$work/k/bin/evtest" rep_in "$work/k/d" --buttons)
 grep -q '^  inputs: none found$' "$r" 2>/dev/null && ok "no HDA inputs reported" || bad "no inputs: $(grep -A2 '^\[buttons\]' "$r" 2>/dev/null)"
 "$script" --help | grep -q "when the command line is wrong" && ok "--help prints the whole header" || bad "--help cut short"
 
+# --record: a fake recorder with a pop, silence until 5.2 s, then a voice
+mkdir "$work/k/rec" "$work/k/e"
+cat > "$work/k/rec/arecord" <<'EOF'
+#!/usr/bin/python3 -I
+import struct, sys
+secs = int(sys.argv[sys.argv.index("-d") + 1])
+def level(t):
+    return 20000 if t < 1 else 20 if t < 5.2 else 400
+data = [level(i / 48000) * (1 if i % 2 else -1) for i in range(secs * 48000)]
+open(sys.argv[-1], "wb").write(struct.pack("<%dh" % len(data), *data))
+EOF
+printf '#!/bin/sh\n' > "$work/k/rec/sleep"
+chmod +x "$work/k/rec/arecord" "$work/k/rec/sleep"
+r=$(PATH="$work/k/rec:$PATH" rep_in "$work/k/e" --record)
+grep -q '^  samples: 480000 ' "$r" 2>/dev/null && ok "--record records 10 s" || bad "--record samples: $(grep samples "$r" 2>/dev/null)"
+grep -q '^  timing: silence 1-4.5 s, voice 6-10 s$' "$r" 2>/dev/null && ok "--record says which parts it compares" || bad "--record timing line missing"
+grep -q '^  rms_silence: 20.0$' "$r" 2>/dev/null && grep -q '^  rms_voice: 400.0$' "$r" 2>/dev/null &&
+	ok "--record leaves out the pop and the reaction time" || bad "--record levels: $(grep rms_ "$r" 2>/dev/null)"
+
 # 7. the report cannot be written: say so and fail
 fails_to_write() { # <label> <rc> <output>
 	[ "$2" -eq 1 ] && ok "$1: exit 1" || bad "$1: exit $2"

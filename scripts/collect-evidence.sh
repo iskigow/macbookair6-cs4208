@@ -5,9 +5,10 @@
 # them to evidence-<date>-<time>.txt in the current directory.
 #
 #   scripts/collect-evidence.sh            facts only
-#   scripts/collect-evidence.sh --record   also records 5 s from the default
-#                                          input: stay silent for 2 s, then
-#                                          speak (1-2 s is compared with 3-5 s)
+#   scripts/collect-evidence.sh --record   also records 10 s from the default
+#                                          input: stay silent for 5 s, then
+#                                          speak for 5 s (1-4.5 s is compared
+#                                          with 6-10 s)
 #   scripts/collect-evidence.sh --buttons  also records the headset button
 #                                          key events for 20 s (needs evtest
 #                                          and sudo)
@@ -252,13 +253,13 @@ do_record() {
 	raw=$(mktemp) || return
 	{
 		echo
-		echo ">>> Recording 5 s from the default input."
-		echo ">>> Stay SILENT for 2 seconds, then SPEAK until it stops."
-		sleep 1
-		echo ">>> Now (silence)..."
+		echo ">>> Recording 10 s from the default input, starting in 3 s."
+		echo ">>> Stay SILENT for 5 seconds. At \"Speak now!\", SPEAK until it stops."
+		sleep 3
+		echo ">>> Now stay silent..."
 	} >&2
-	( sleep 2; echo ">>> Speak now!" >&2 ) &
-	if arecord -q -D default -f S16_LE -r 48000 -c 1 -d 5 -t raw "$raw" 2>/dev/null; then
+	( sleep 5; echo ">>> Speak now!" >&2 ) &
+	if arecord -q -D default -f S16_LE -r 48000 -c 1 -d 10 -t raw "$raw" 2>/dev/null; then
 		python3 -I - "$raw" <<'PY'
 import sys, struct, math
 data = open(sys.argv[1], 'rb').read()
@@ -270,11 +271,12 @@ def rms(x):
     m = sum(x) / len(x)
     return math.sqrt(sum((v - m) ** 2 for v in x) / len(x))
 # Skip the first second: the mic path powers up with a pop when the codec
-# leaves runtime suspend. Speech starts late (capture start-up latency
-# plus reaction time after the prompt), so take the voice from 3 s on.
-sil = s[int(1.0 * rate):int(2.0 * rate)]
-voice = s[int(3.0 * rate):]
+# leaves runtime suspend. The prompt to speak comes at 5 s: leave out the
+# time around it, for who starts early and for the reaction time.
+sil = s[int(1.0 * rate):int(4.5 * rate)]
+voice = s[int(6.0 * rate):]
 print("  samples: %d (S16_LE, 48 kHz, mono, default input)" % n)
+print("  timing: silence 1-4.5 s, voice 6-10 s")
 print("  rms_silence: %.1f" % rms(sil))
 print("  rms_voice: %.1f" % rms(voice))
 print("  peak: %d" % max((abs(v) for v in s), default=0))
