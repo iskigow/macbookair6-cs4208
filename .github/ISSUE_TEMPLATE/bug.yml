@@ -20,12 +20,30 @@ body:
       label: Version (release tag or commit)
     validations:
       required: true
+  - type: input
+    id: last-good
+    attributes:
+      label: Last version that worked, if any
+      description: Driver version and kernel (`uname -r`), if this used to work.
+  - type: dropdown
+    id: changed
+    attributes:
+      label: What changed since it worked?
+      options:
+        - It never worked
+        - Driver updated
+        - Kernel updated
+        - Both the driver and the kernel
+        - Something else, or I do not know
   - type: textarea
     id: evidence
     attributes:
       label: Evidence
       description: |
-        Attach the output of `scripts/collect-evidence.sh`. For build or install
+        Attach the output of `scripts/collect-evidence.sh`. If this used to work,
+        attach one report from the version that fails and one from the version
+        that worked: see "Something that used to work stopped working" in the
+        README. For build or install
         problems, also paste the output of the failing command (for DKMS:
         /var/lib/dkms/macbookair6-cs4208/<version>/build/make.log).
     validations:

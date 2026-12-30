@@ -237,6 +237,25 @@ The script collects no personal data (no user or host names, serial
 numbers or network addresses). Reports from MacBookAir6,2 owners are
 especially welcome, as are reports of things that do not work.
 
+### Something that used to work stopped working
+
+Open a *Bug report* issue. What helps most is one evidence report from
+the version that fails and one from the version that worked:
+
+1. On the version that fails, run `scripts/collect-evidence.sh --debug-on`,
+   repeat what fails, then run `scripts/collect-evidence.sh`.
+2. Find out what changed. If you updated the kernel, boot the previous
+   one from the boot menu. If you updated this driver, remove it (see
+   [Uninstall](#uninstall)) and install the version that worked: the
+   commands of [Install](#install) with, for example, `VER=0.1.5`.
+3. Repeat step 1 there. Change only one thing at a time, the kernel or
+   the driver.
+4. Attach both files and say which one works. Read them first and remove
+   anything you do not want to share.
+
+If you cannot go back to the version that worked, send the report from
+the one that fails: it is already useful.
+
 ## How it works
 
 [docs/findings.md](docs/findings.md) explains the hardware, what the
