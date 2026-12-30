@@ -23,7 +23,7 @@ patch series, so it follows the kernel's development process.
   on the output of `git format-patch -1`: no errors or warnings.
 - **Build:** `make -C packaging` must build for your kernel without
   warnings.
-- **Hardware evidence:** driver changes need a test on a MacBookAir6,x;
+- **Hardware evidence:** driver changes need a test on a MacBook they affect;
   attach the output of `scripts/collect-evidence.sh` to the pull request.
   Others can test an open pull request with `scripts/install-dev.sh pr <N>`
   (a development build, at their own risk; see the README).

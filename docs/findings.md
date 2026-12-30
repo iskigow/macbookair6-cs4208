@@ -3,7 +3,9 @@
 This document explains why the headset mic did not work on Linux and
 what each part of the fix does. The measurements come from a
 MacBookAir6,1 (board Mac-35C1E88140C3E6CF, codec CS4208 `0x10134208`,
-subsystem ID `106b:7100`; the MacBookAir6,2 uses `106b:7200` and the
+subsystem ID `106b:7100`; the MacBookAir7,2 uses `106b:7e00` with the
+same pin values and mic probe results; the MacBookAir6,2 uses
+`106b:7200` and the
 same fixup in the kernel) running Ubuntu with kernel 7.0.
 
 ## The layers involved

@@ -7,8 +7,9 @@
 
 Linux support work for the Cirrus Logic CS420x audio codecs in MacBook Airs:
 the CS4208 in the MacBookAir6,1 / MacBookAir6,2 (Mid 2013 and Early 2014) and
-the CS4206 in the MacBookAir4,2 (Mid 2011). It started with the
-**headset microphone on the combo jack**, which has never worked on Linux
+the MacBookAir7,2 (13-inch, Early 2015), and the CS4206 in the
+MacBookAir4,2 (Mid 2011). It started with the **headset microphone on the
+combo jack**, which has never worked on Linux
 ([Launchpad bug 1410618](https://bugs.launchpad.net/ubuntu/+source/alsa-driver/+bug/1410618)).
 
 **Purpose:** mature this fix in public before proposing it to the Linux
@@ -49,6 +50,7 @@ chip next to the codec (see [docs/macbookair4-2.md](docs/macbookair4-2.md)):
 |---|---|---|---|---|
 | MacBookAir6,1 (board Mac-35C1E88140C3E6CF) | Ubuntu 7.0.0-44-generic and 7.0.0-48-generic (full test protocol); 7.0.0-56-generic (mic, buttons, system sleep); 7.0.0-57/58/59/60-generic and 7.3.0-23/24/27-generic (automatic sound test only, see below); 7.3.0-25-generic (same sources, software tests only); 7.0.0-43-generic (same sources, module machine code verified); 7.0.0-45/46-generic (same sources, not booted) | x86_64 | works | [#16](https://github.com/iskigow/macbookair6-cs4208/issues/16) |
 | MacBookAir6,2 | — | — | untested | help wanted: [#7](https://github.com/iskigow/macbookair6-cs4208/issues/7) |
+| MacBookAir7,2 (13-inch, Early 2015) | Kubuntu 7.0.0-56-generic | x86_64 | works: tested by a contributor, not by the maintainer (headset mic, buttons, plugging and unplugging, also during system sleep) | [#59](https://github.com/iskigow/macbookair6-cs4208/pull/59), [#14](https://github.com/iskigow/macbookair6-cs4208/issues/14) |
 | MacBookAir4,2 | Ubuntu 7.0.0-48-generic and 7.0.0-56-generic | x86_64 | works | [#39](https://github.com/iskigow/macbookair6-cs4208/issues/39) |
 
 All test reports, open and closed, are listed under the
@@ -56,10 +58,11 @@ All test reports, open and closed, are listed under the
 label.
 
 The code is architecture-independent and only changes behaviour on codecs
-with subsystem ID 106b:7100 or 106b:7200 (MacBookAir6,x) or 106b:5b00
-(MacBookAir4,2); every other machine using this driver keeps the stock
-behaviour. The only addition is the fix for the iMac 16,1 from newer
-kernels, so that installing this driver on them does not lose it.
+with subsystem ID 106b:7100 or 106b:7200 (MacBookAir6,x), 106b:7e00
+(MacBookAir7,2) or 106b:5b00 (MacBookAir4,2); every other machine
+using this driver keeps the stock behaviour. The only addition is the fix for
+the iMac 16,1 from newer kernels, so that installing this driver on them does
+not lose it.
 
 ### Supported kernels
 
